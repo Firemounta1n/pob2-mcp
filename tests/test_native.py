@@ -10,18 +10,26 @@ from pathlib import Path
 from test_server import XML
 
 from pob2_mcp.files import sha
+from pob2_mcp.market import Market
 from pob2_mcp.runtime import PACKAGE, Runtime
 from pob2_mcp.worker import run
 
 
-def frames(real, temp):
+def frames(real, temp, market=False):
     """Boot native Lua with GUI calls stubbed and file exchange confined to a disposable directory."""
     boot = (PACKAGE / "boot.lua").read_text()
     boot = boot.replace('GetScriptPath() return ""', "GetScriptPath() return opts.dir")
     boot = boot.replace(
         "function LoadModule(name, ...)",
         """function LoadModule(name, ...)
-        if name=="Modules/Main" then return assert(loadstring(opts.main,"@Main.lua"))(...) end
+        if name=="Modules/Main" then
+            local path, payload = GetScriptPath, INPUT_JSON
+            -- Exercise native C function detection without opening a GUI.
+            if opts.market then GetScriptPath, INPUT_JSON = os.clock, nil end
+            local module = assert(loadstring(opts.main,"@Main.lua"))(...)
+            GetScriptPath, INPUT_JSON = path, payload
+            return module
+        end
     """,
     )
     script = (
@@ -33,15 +41,24 @@ local remove,rename=os.remove,os.rename
         + boot
         + """
 local root=opts.dir.."/PobMcp/bridge/"
+local function resolve(name)
+    if opts.market and name:sub(1,2)=="./" then return opts.dir..name:sub(2) end
+    return name
+end
 local ready=false
 local original=io.open
 io.open=function(name,mode)
+    name=resolve(name)
     if not ready and name==root.."read" then return nil end
     if name:sub(1,#root)==root then return openFile(name,mode) end
     return original(name,mode)
 end
-os.remove=function(name) if name==root.."read" then return remove(name) end end
+os.remove=function(name)
+    name=resolve(name)
+    if name==root.."read" then return remove(name) end
+end
 os.rename=function(a,b)
+    a,b=resolve(a),resolve(b)
     if a:sub(1,#root)==root and b:sub(1,#root)==root then return rename(a,b) end
 end
 local tick=GetTime()
@@ -49,6 +66,31 @@ GetTime=function() tick=tick+250 return tick end
 app.main:SetMode("BUILD",opts.dir.."/Builds/Example.xml","Example",opts.xml)
 frame()
 app.main.modes.BUILD:ResetModFlags()
+app.main.modes.BUILD.dbFileName="./Builds/Example.xml"
+if opts.market then
+    app.main.modes.BUILD.importTab.lastLeague="Test League"
+    app.main.api={authToken="fixture",ValidateAuth=function(_,callback) callback(true,false) end}
+    local calls=0
+    -- Keep PoB's request queue, rate limiter, search and item parser intact.
+    function app:DownloadPage(url,cb,options)
+        local response
+        if options.body then
+            local query=json.decode(options.body)
+            assert(query.sort["statgroup.0"]=="desc")
+            assert(#query.query.stats[1].filters>0)
+            calls=calls+1
+            assert(calls<=2)
+            response={id="fixture",result={tostring(calls)},total=1}
+        else
+            response={result={{id=tostring(calls),
+                item={name="Test Band",rarity="Rare",typeLine="Iron Ring",ilvl=35,
+                      explicitMods={{description="+90 to maximum Life"}}},
+                listing={price={currency="divine",amount=1},
+                         account={name="DO_NOT_INCLUDE"},whisper="DO_NOT_INCLUDE"}}}}
+        end
+        cb({header="HTTP/1.1 200 OK",body=json.encode(response)})
+    end
+end
 ready=true
 local deadline=os.time()+45
 while os.time()<deadline do
@@ -64,6 +106,15 @@ error("test timeout")
         "main": temp.main.read_text(encoding="utf-8"),
         "dir": temp.home.as_posix(),
     }
+    if market:
+        item = "Rarity: RARE\nTest Band\nIron Ring\nItem Level: 35\nImplicits: 0\n+10 to maximum Life"
+        data.update(market=True)
+        data["xml"] = data["xml"].replace(
+            "</PathOfBuilding2>",
+            f'<Items activeItemSet="1"><Item id="1">{item}</Item><Item id="2">{item}</Item>'
+            '<ItemSet id="1" title="Default"><Slot name="Ring 1" itemId="1"/>'
+            '<Slot name="Ring 2" itemId="2"/></ItemSet></Items></PathOfBuilding2>',
+        )
     old = Path.cwd()
     try:
         os.chdir(real.home)
@@ -102,6 +153,55 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(batch["rows"][3]["error"], "bad_node")
         self.assertEqual(batch["rows"][0]["value"], batch["rows"][2]["value"])
         self.assertEqual((self.temp.builds / "Example.xml").read_bytes(), XML)
+
+    def test_stock_line_endings(self):
+        temp = self.temp
+        temp.main.parent.mkdir()
+        lf = self.real.main.read_bytes().replace(b"\r\n", b"\n")
+        for original in (lf, lf.replace(b"\n", b"\r\n")):
+            temp.main.write_bytes(original)
+            self.assertEqual(temp.install(trade=True), "installed-trade")
+            self.assertEqual(temp.install(remove=True), "original")
+            self.assertEqual(temp.main.read_bytes(), original)
+            temp.backup.unlink()
+
+    def test_trader_without_popup(self):
+        temp = self.temp
+        temp.main.parent.mkdir()
+        temp.main.write_bytes(self.real.main.read_bytes())
+        self.assertEqual(temp.install(trade=True), "installed-trade")
+        with ThreadPoolExecutor(1) as pool:
+            task = pool.submit(frames, self.real, temp, True)
+            try:
+                api = Market(temp)
+                base = temp.live(timeout=12)
+                self.assertEqual(base["hero"]["trade"], "ready")
+                self.assertTrue((temp.bridge / "bridge.status").read_text().startswith("active "))
+                jobs = [
+                    {"slot": s, "weights": [{"stat": "Life", "weightMult": 1}], "required": []}
+                    for s in ("Ring 1", "Ring 2")
+                ]
+                plan = api.prepare(base, jobs, "div", 3)
+                self.assertFalse(plan["submitted"])
+                self.assertTrue(plan["queries"]["Ring 1"]["weights"])
+                sent = api.start(plan["plan_id"])
+                self.assertTrue(sent.get("submitted"), sent)
+                self.assertTrue(api.start(plan["plan_id"])["repeated"])
+                result = api.review(sent["run_id"], pair=["Ring 1", "Ring 2"], wait=5)
+                self.assertEqual(result["state"], "complete", result)
+                self.assertEqual(result["checked"], 3)
+                self.assertEqual(temp.live()["hero"]["trade"], "ready")
+                cheaper = api.review(sent["run_id"], pair=["Ring 1", "Ring 2"], budget=1)
+                self.assertEqual(cheaper["checked"], 2)
+                self.assertEqual(cheaper["bestPairs"], [])
+                self.assertGreater(result["bestPairs"][0]["changes"]["Life"], 0)
+                self.assertNotIn("DO_NOT_INCLUDE", str(result))
+                self.assertEqual(temp.live()["equipment"], base["equipment"])
+                self.assertEqual(temp.live()["hero"]["revision"], base["hero"]["revision"])
+            finally:
+                (temp.bridge / "stop").touch()
+                self.assertEqual(task.result(), b"true")
+        self.assertEqual(temp.install(remove=True), "original")
 
     def test_live_and_rollback(self):
         temp = self.temp

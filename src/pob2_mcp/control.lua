@@ -1,7 +1,24 @@
 -- Loaded inside Modules/Main.lua, after heroSnapshot. Never evaluate client code.
-local heroPoll, offlineApply, offlineNodes
+local heroPoll, offlineApply, offlineNodes, heroNative
 do
 local json = require("dkjson")
+-- Portable PoB resolves Modules, Builds and bridge files from its working directory.
+-- Headless workers use script path stubs. Only tests provide a separate absolute root.
+local path, fallback = GetScriptPath()
+local native = INPUT_JSON == nil and (not debug or not debug.getinfo or debug.getinfo(GetScriptPath, "S").what == "C")
+local base = native and "." or (path or fallback or "")
+heroNative = native or base:match("^%a:[/\\]")
+local root = base .. "/PobMcp/bridge/"
+local lastState
+local function mark(state)
+    if lastState == state then return end
+    local f = io.open(root.."bridge.status","wb")
+    if f then
+        f:write(state," ",tostring(os.time()))
+        f:close()
+        lastState=state
+    end
+end
 local session, pending, nextPoll = {}, nil, 0
 local views = {TREE=true, ITEMS=true, SKILLS=true, CALCS=true, CONFIG=true,
     COMPARE=true, NOTES=true, IMPORT=true, PARTY=true}
@@ -225,6 +242,7 @@ local function snapshot(b, id)
     local h = data.hero
     h.token,h.undo,h.redo,h.bridgeVersion = session.token,#session.undo,#session.redo,2
     h.hasFile = not not b.dbFileName
+    if market then h.trade,h.tradeRun=market.status(b),market.lastRun() end
     return data
 end
 
@@ -239,6 +257,12 @@ local function run(app, b, q, id)
     check(not (app.newMode or app.popups[1] or b.buildFlag or b.actionOnSave), "busy")
     check(session.token and q.token==session.token and session.key==identity(b), "stale")
     if q.mode == "nodes" then return searchNodes(b,q) end
+    if market then
+        if q.mode=="trade_export" then return market.export(b) end
+        if q.mode=="trade_start" then return market.start(b,q) end
+        if q.mode=="trade_results" then return market.results(q.id) end
+        if q.mode=="trade_collect" then return market.collect(q.id) end
+    end
     if q.mode == "save" then
         -- Only Python can publish a file. The path never comes from the client.
         local xml = check(b:SaveDB("MCP"), "save_failed")
@@ -254,7 +278,7 @@ local function run(app, b, q, id)
     elseif q.mode == "open" then
         check(not b.unsaved, "unsaved")
         check(type(q.name)=="string" and #q.name<=240 and not q.name:find('[\\/:*?"<>|%c]'), "bad_title")
-        local file = GetScriptPath() .. "/Builds/" .. q.name .. ".xml"
+        local file = base .. "/Builds/" .. q.name .. ".xml"
         local f = check(io.open(file,"rb"), "bad_file")
         local body = f:read("*a")
         f:close()
@@ -321,7 +345,8 @@ local function respond(path, ok, data)
 end
 
 heroPoll = function(app)
-    local root = GetScriptPath() .. "/PobMcp/bridge/"
+    if not lastState then mark("started") end
+    if market then market.tick() end
     local b = app.mode=="BUILD" and app.modes.BUILD
     if pending then
         local p = pending
@@ -337,8 +362,10 @@ heroPoll = function(app)
     local ticket = f:read(131073) or ""
     f:close()
     local id, expiry, command = ticket:match("^(%x+):(%d+)(.*)$")
-    if not id or #id~=32 or #ticket>131072 or tonumber(expiry)<os.time() then return end
-    if not os.remove(root.."read") then return end
+    if not id or #id~=32 or #ticket>131072 then return mark("invalid_ticket") end
+    if tonumber(expiry)<os.time() then return mark("expired_ticket") end
+    if not os.remove(root.."read") then return mark("claim_failed") end
+    mark("active")
     local ok, data = pcall(function()
         local q
         if command~="" then

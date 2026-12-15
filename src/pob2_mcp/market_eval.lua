@@ -1,0 +1,107 @@
+-- Runs only in the detached worker. Keep all active skills and the active sets.
+local function evaluateMarket(b, opts)
+    local tab=b.itemsTab
+    if opts.skill then
+        local selected
+        for i,group in ipairs(b.skillsTab.socketGroupList) do
+            local gem=group.gemList[1]
+            if group.enabled and gem and gem.nameSpec==opts.skill then
+                if selected then return {error="ambiguous_skill"} end
+                selected=i
+            end
+        end
+        if not selected then return {error="inactive_skill"} end
+        b.mainSocketGroup=selected
+    end
+    if opts.noBanner then
+        b.configTab.input.bannerPlanted=false
+        b.configTab:BuildModList()
+    end
+    b.buildFlag=true
+    frame()
+    local h=heroSnapshot(b)
+    if opts.skill and h.hero.skill~=opts.skill then return {error="wrong_skill_part"} end
+    local output={hero=h.hero,base=h.stats,queries={},trials={}}
+    if opts.jobs then
+        local file=io.open("Data/QueryMods.lua","rb")
+        if not file then return {error="missing_query_mods"} end
+        file:close()
+        local gen=new("TradeQueryGenerator"):TradeQueryGenerator(tab.tradeQuery)
+        local labels={}
+        for _,list in pairs(gen.modData) do
+            for _,entry in pairs(list) do labels[entry.tradeMod.id]=entry.tradeMod.text end
+        end
+        for _,job in ipairs(opts.jobs) do
+            local slot=tab.slots[job.slot]
+            if not slot or not tab.items[slot.selItemId] then return {error="empty_slot"} end
+            for _,weight in ipairs(job.weights) do
+                if type(h.stats[weight.stat])~="number" or h.stats[weight.stat]<=0 then
+                    return {error="missing_positive_metric_"..weight.stat}
+                end
+            end
+            gen.tradeTypeIndex=1
+            gen.requesterCallback=function(_,query,err)
+                assert(not err and query)
+                local tested,mods=0,{}
+                for _ in pairs(gen.alreadyWeightedMods) do tested=tested+1 end
+                for _,filter in ipairs(query.stats[1].filters) do
+                    table.insert(mods,{label=labels[filter.id] or filter.id,weight=filter.value.weight})
+                end
+                for _,weight in ipairs(job.weights) do
+                    assert(math.abs(gen.calcContext.baseOutput[weight.stat]-h.stats[weight.stat])<0.01)
+                end
+                table.insert(output.queries,{slot=job.slot,query=query,weights=mods,tested=tested})
+            end
+            gen:StartQuery(slot,{statWeights=job.weights,maxLevel=b.characterLevel,
+                maxPrice=opts.limit,maxPriceType=opts.currency,includeMirrored=false,
+                includeCorrupted=true,includeRunes=false,jewelType="Base",requiredMods=job.required})
+            local co=assert(gen.calcContext.co)
+            while coroutine.status(co)~="dead" do assert(coroutine.resume(co,gen)) end
+            gen.calcContext.co=nil
+            gen:FinishQuery()
+        end
+    end
+    local original=copyTable(tab.items,true)
+    local function trial(replacements)
+        local names,unknown={},{}
+        for _,swap in ipairs(replacements) do
+            local id=tab.slots[swap.slot].selItemId
+            local item=new("Item"):Item(swap.raw)
+            assert(original[id] and item.base and item.name and tab:IsItemValidForSlot(item,swap.slot))
+            item.id=id
+            item:BuildModList()
+            tab.items[id]=item
+            local req=item.requirements or {}
+            assert(math.max(req.level or 0,req.runeLevel or 0)<=b.characterLevel)
+            table.insert(names,item.name)
+            for _,list in ipairs({item.implicitModLines,item.explicitModLines,item.enchantModLines}) do
+                for _,line in ipairs(list) do
+                    if not line.modList or line.extra then table.insert(unknown,line.line or "?") end
+                end
+            end
+        end
+        wipeGlobalCache()
+        b.calcsTab:BuildOutput()
+        local env=b.calcsTab.mainEnv
+        assert(env.weaponSet==h.hero.weaponSet and env.player.mainSkill.activeEffect.grantedEffect.name==h.hero.skill)
+        local stats={}
+        for _,key in ipairs(opts.metrics) do
+            local v=b.calcsTab.mainOutput[key]
+            if type(v)=="number" and math.abs(v)<math.huge then stats[key]=v end
+        end
+        return {names=names,stats=stats,unparsed=unknown}
+    end
+    for _,swaps in ipairs(opts.swaps or {}) do
+        local ok,result=pcall(trial,swaps)
+        for id,item in pairs(original) do tab.items[id]=item end
+        table.insert(output.trials,ok and result or {error="incompatible_item_or_skill"})
+    end
+    if opts.swaps then
+        wipeGlobalCache()
+        b.calcsTab:BuildOutput()
+        for _,key in ipairs(opts.metrics) do
+            if h.stats[key] then assert(math.abs(b.calcsTab.mainOutput[key]-h.stats[key])<0.01) end
+        end
+    end
+    return output
+end

@@ -7,6 +7,7 @@ local function evaluate(changes)
         return {error="unsupported_build"}
     end
     b.abortSave = true
+    if request.market then return evaluateMarket(b,request.market) end
     if changes and #changes>0 then
         local ok, err = pcall(offlineApply, b, {mode="edit", changes=changes})
         if not ok then return {error=type(err)=="table" and err.code or "invalid_change"} end

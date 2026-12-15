@@ -13,17 +13,24 @@ from .files import atomic, build_path, publish, sha, verify
 
 PACKAGE = Path(__file__).parent
 VERSION = "0.26.0"
-ORIGINAL = "1d1cd5dcb767bd2fef78dfdb908183a787ec80a98fe732b344fccf2ecfc514af"
+# Portable archive (CRLF) and the same 0.26.0 module from the updater (LF).
+ORIGINALS = {
+    "1d1cd5dcb767bd2fef78dfdb908183a787ec80a98fe732b344fccf2ecfc514af",
+    "7ee33ef0aa97aedf5a953641ce29622abefe94f9329a4392c8b8d2e61cabe5e5",
+}
+PREVIOUS = "d8670f370195b0db212656cd076dc4b907c2361b370354dcf4bfe53cd1db61e8"
 
 
-def patch(source):
+def patch(source, trade=False):
     frame = b"function main:OnFrame()"
     call = b'self:CallMode("OnFrame", self.inputEvents, self.viewPort)'
-    if sha(source) != ORIGINAL or source.count(frame) != 1 or source.count(call) != 1:
+    if sha(source) not in ORIGINALS or source.count(frame) != 1 or source.count(call) != 1:
         raise ValueError("Unrecognized Main.lua. Refusing to modify it.")
-    code = (PACKAGE / "snapshot.lua").read_bytes() + b"\n" + (PACKAGE / "control.lua").read_bytes()
-    # CLI stubs have an empty script path. They must never claim GUI tickets.
-    code += b'\nlocal heroNative = (GetScriptPath() or ""):match("^%a:")\n'
+    extra = (PACKAGE / "market.lua").read_bytes() if trade else b"local market=nil"
+    code = b"\n".join(
+        [(PACKAGE / "snapshot.lua").read_bytes(), extra, (PACKAGE / "control.lua").read_bytes()]
+    )
+    code += b"\n"
     hook = b"\n\tif heroNative then pcall(heroPoll, self) end"
     return source.replace(frame, code + frame).replace(call, call + hook)
 
@@ -40,15 +47,20 @@ class Runtime:
 
     def state(self):
         current = self.main.read_bytes()
-        if sha(current) == ORIGINAL:
+        if sha(current) in ORIGINALS:
             return "original"
         if self.backup.is_file():
             original = self.backup.read_bytes()
-            if sha(original) == ORIGINAL and patch(original) == current:
-                return "installed"
+            if sha(original) in ORIGINALS:
+                if sha(current) == PREVIOUS:
+                    return "previous"
+                if patch(original) == current:
+                    return "installed"
+                if patch(original, True) == current:
+                    return "installed-trade"
         return "modified"
 
-    def install(self, remove=False):
+    def install(self, remove=False, trade=False):
         for p in (self.main, self.main.parent, self.root, self.bridge, self.backup):
             if p.is_symlink() or p.is_junction():
                 raise ValueError("Linked installation files are unsupported.")
@@ -60,16 +72,17 @@ class Runtime:
             if state == "original":
                 return state
             new = self.backup.read_bytes()
-            if sha(new) != ORIGINAL or patch(new) != current:
+            if sha(new) not in ORIGINALS:
                 raise ValueError("Cannot verify the original.")
         else:
-            if state == "installed":
+            if state == ("installed-trade" if trade else "installed"):
                 return state
-            new = patch(current)
+            stock = current if state == "original" else self.backup.read_bytes()
+            new = patch(stock, trade)
             self.worker({"compile": new.decode()})
             if not self.backup.exists():
-                atomic(self.backup, current)
-            if self.backup.read_bytes() != current:
+                atomic(self.backup, stock)
+            if self.backup.read_bytes() != stock:
                 raise ValueError("Existing backup differs from stock Main.lua.")
             self.bridge.mkdir(parents=True, exist_ok=True)
         if self.main.read_bytes() != current:
@@ -112,7 +125,7 @@ class Runtime:
         return dict(result, source="saved", sha256=digest)
 
     def live(self, command=None, timeout=None):
-        if self.version != VERSION or self.state() != "installed":
+        if self.version != VERSION or self.state() not in ("installed", "installed-trade"):
             raise ValueError("Live bridge unavailable. Check pob_status and restart PoB after setup.")
         import msvcrt
 
@@ -150,7 +163,7 @@ class Runtime:
             raise ValueError("Choose an unused copy name.")
         export = self.live({"mode": "save", "token": token})
         if overwrite_sha256 is not None and (
-            not export.get("file") or Path(export["file"]).resolve() != path.resolve()
+            not export.get("file") or (self.home / export["file"]).resolve() != path.resolve()
         ):
             raise ValueError("Only the current live file can be overwritten.")
         result = publish(path, export["xml"].encode(), overwrite_sha256, self.root / "backups")

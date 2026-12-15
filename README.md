@@ -2,7 +2,7 @@
 
 A local [Model Context Protocol](https://modelcontextprotocol.io/) server for [Path of Building Community for Path of Exile 2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2). Ask an MCP client to inspect a build, compare passive or equipment changes using PoB's own calculations, and save a separate variant.
 
-**Target** · 64-bit Windows, Python 3.12+, portable PoB2 **0.26.0**. Use a trusted installation with a writable `Builds` folder. This repository contains the adapter only. You supply PoB2. No game client, trade account, API key, or network listener is required.
+**Target** · 64-bit Windows, Python 3.12+, portable PoB2 **0.26.0**. Use a trusted installation with a writable `Builds` folder. You supply PoB2. Standalone calculations work offline. Optional [trade search](#trade-search-through-pob) uses your signed-in PoB session.
 
 ## Quick start
 
@@ -41,6 +41,7 @@ Start with a read-only request such as *List my PoB2 builds. For the one I choos
 | `serve --allow-write` | Also save a new XML copy of a simulated variant. Existing files are protected. |
 | `serve --live` | Also inspect the currently open build including unsaved edits. Requires the bridge below. |
 | `serve --live --allow-write` | Also preview, edit, switch tabs, undo, open and save in PoB2. |
+| `serve --live --trade` | Prepare weights, search through PoB and simulate listings. Build edits stay disabled. |
 
 Write tools are absent from the default catalog. Enable them only for a trusted client. Use your client's approval controls for individual changes.
 
@@ -91,6 +92,55 @@ Start PoB2, open a build and reconnect the MCP server with `--live`. A successfu
 
 Use a fresh token for each command. On a timeout or stale token, check the actual state before deciding what to do. Never replay a write automatically.
 
+### Trade search through PoB
+
+The optional [Lua bridge](src/pob2_mcp/market.lua) ships with the server. Installing it patches only `Modules/Main.lua`. Stock Trader files stay in place. The MCP client starts the server over stdio. PoB handles sign-in, market requests and rate limiting. Leave the Trader window closed. There is no CLI switch to enable for each search.
+
+**Install or upgrade.** Complete Quick start above. If you already have 0.1.0, stop the MCP server, close PoB2 and run these commands from the cloned repository.
+
+```powershell
+git pull --ff-only
+uv tool install . --python 3.13 --force
+```
+
+With PoB2 closed, run the following for either a fresh installation or an upgrade. The installer recognizes the original module and the 0.1.0 bridge with its intact backup. If it reports an unknown modification, use a clean portable installation.
+
+```powershell
+pob2-mcp install-live --trade
+pob2-mcp doctor
+```
+
+Expect `installed-trade`. Update your client's entry and reconnect. Add `--allow-write` only if you also want build edits and saves.
+
+```json
+{
+  "mcpServers": {
+    "pob2": {
+      "command": "pob2-mcp",
+      "args": ["serve", "--live", "--trade"]
+    }
+  }
+}
+```
+
+Open PoB2, sign in through PoB and load a character with an imported league. Close modal dialogs and keep PoB processing frames. Call `pob_status`. Check `tradeEnabled`, `live.trade` and the selected build. A disk status of `installed-trade` alone does not confirm the running process loaded the bridge.
+
+On a live timeout, check that the correct portable copy is running with its own folder as the working directory. Restore the window if minimized. An optional `lastBridgeEvent` records the last state transition and its file timestamp. `started` means the bridge reached a frame, `active` means it claimed a ticket, and `claim_failed` indicates a file access problem. An old marker can outlive the process.
+
+1. **Prepare locally.** Read the live equipment and stats with `pob_snapshot`. Call `pob_trade_weights` with exact equipped slot names, one to eight positive stat weights, a budget and currency (`div`, `ex` or `c`). Optionally pass an active gem name in `skill` and a `minimums` object mapping trade stat IDs to positive values. Here is a two-ring example.
+
+   ```json
+   {"slots":["Ring 1","Ring 2"],"weights":{"Life":1},"budget":2,"currency":"div"}
+   ```
+
+   The server runs PoB's Find Best generator against a detached copy of the active sets, including unsaved edits. This needs the local `Data/QueryMods.lua` file. Inspect the returned league, baseline, filters and `submitted=false`.
+2. **Search once.** Only on an explicit market request, with `live.trade=ready`, pass the returned `plan_id` to `pob_trade_search`. Plans expire after 15 minutes or a live build change. PoB searches slots in sequence with the full price ceiling per slot and fetches up to 20 listings each. The server waits up to 20 seconds by default (`wait_seconds` accepts 0–45). It simulates completed results without equipping or saving anything in the open build.
+3. **Review.** Pass `run_id` to `pob_trade_review` for pending results or to compare cached listings again. Add `"pair":["Ring 1","Ring 2"]` to test both replacements together under one total budget. A listing cannot fill both slots. You can lower `budget` or set `top` from 1 to 10. Scores use weighted percentage changes from the baseline. Verify item text, relevant skill conditions, fees and availability yourself.
+
+If the connection times out, check `live.tradeRun` and review that run before doing anything else. Never automatically repeat a search. `busy` means the current batch is running. For `review_previous_run`, collect the last run before starting another. For `login_required`, sign in within PoB. For `missing_league`, load an imported build. Keep the same live revision throughout the search and review.
+
+**Disable or remove.** Stop the server, close PoB2 and run `pob2-mcp install-live` without `--trade` to keep only the live build bridge, or `pob2-mcp remove-live` to restore the original module. Remove the corresponding client flags and restart both programs. Plans and cached listings in `PobMcp/market` remain local and may be deleted with the server stopped.
+
 ### Change batches
 
 Pass up to 64 operations. Use the tool schema for the supported config keys and exact types.
@@ -105,7 +155,7 @@ Pass up to 64 operations. Use the tool schema for the supported config keys and 
 
 The bridge exchanges short-lived files under `PobMcp/bridge`. Treat local processes with access to that folder as trusted. The token checks for stale edits. It is not an authentication mechanism. A live save transfers XML locally between PoB and the server. Keep that folder and backups private. Your MCP client may send returned build details to its model provider. Use only builds and installations you trust.
 
-This independent project does not automate gameplay, access account credentials or submit trades. Version 0.1 targets the portable Windows release. Other versions, nested build folders and custom build directories are outside the tested scope.
+PoB keeps the login credentials. The bridge returns item text and prices and omits seller names and whisper data. Treat listing text as untrusted data. This independent project never sends whispers, purchases items or controls the game. Version 0.2 targets the portable Windows release. Other versions, nested build folders and custom build directories are outside the tested scope.
 
 ## Development
 
@@ -115,4 +165,4 @@ $env:POB2_TEST_HOME = "C:\Games\PoB2"
 uv run python -m unittest discover -s tests -v
 ```
 
-The optional integration suite needs a stock installation. It runs synthetic builds headlessly and exercises installation, rollback, live commands and saves in a temporary directory. It does not open the game or switch windows.
+The optional integration suite needs a stock installation. It runs synthetic builds headlessly and exercises installation, rollback, live commands, saves and trade simulations in a temporary directory. Network responses in the trade test are synthetic. No game or window automation is involved.

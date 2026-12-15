@@ -77,3 +77,16 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(tools), count)
             self.assertEqual(all(t.annotations.readOnlyHint for t in tools), not writable)
             self.assertEqual("pob_save" in {t.name for t in tools}, writable and live)
+            self.assertFalse(any(t.name.startswith("pob_trade_") for t in tools))
+
+    async def test_trade_requires_live_and_opt_in(self):
+        offline = await create(self.runtime, trade=True).list_tools()
+        self.assertEqual(len(offline), 6)
+        tools = await create(self.runtime, live=True, trade=True).list_tools()
+        names = {t.name: t.annotations for t in tools}
+        self.assertEqual(len(names), 9)
+        self.assertNotIn("pob_edit", names)
+        self.assertTrue(names["pob_trade_weights"].readOnlyHint)
+        self.assertTrue(names["pob_trade_review"].readOnlyHint)
+        self.assertTrue(names["pob_trade_search"].openWorldHint)
+        self.assertFalse(names["pob_trade_search"].readOnlyHint)

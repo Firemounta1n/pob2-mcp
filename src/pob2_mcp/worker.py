@@ -43,7 +43,8 @@ if __name__ == "__main__":
         code = b'package.path="lua/?.lua;"..package.path;assert(loadstring(require("dkjson").decode(INPUT_JSON).compile));return "true"'
     else:
         code = b"\n".join(
-            (root / (part + ".lua")).read_bytes() for part in ("boot", "snapshot", "control", "offline")
+            (root / (part + ".lua")).read_bytes()
+            for part in ("boot", "snapshot", "control", "market_eval", "offline")
         )
     with os.add_dll_directory(str(Path.cwd())):
         sys.stdout.buffer.write(run(code, json.dumps(request, ensure_ascii=False).encode()))

@@ -34,6 +34,7 @@ def main():
     )
     parser.add_argument("--home", type=Path, help="Trusted portable PoB2 installation directory")
     parser.add_argument("--live", action="store_true", help="Allow an already installed local bridge")
+    parser.add_argument("--trade", action="store_true", help="Opt into PoB-native item searches")
     parser.add_argument("--allow-write", action="store_true", help="Register editing and saving tools")
     args = parser.parse_args()
     settings = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "pob2-mcp" / "home.txt"
@@ -64,7 +65,11 @@ def main():
         if args.command == "serve":
             from .server import create
 
-            create(runtime, writable=args.allow_write, live=args.live).run(transport="stdio")
+            if args.trade and not args.live:
+                parser.error("--trade requires --live when serving.")
+            create(runtime, writable=args.allow_write, live=args.live, trade=args.trade).run(
+                transport="stdio"
+            )
             return
         if args.command == "setup":
             atomic(settings, str(runtime.home).encode())
@@ -82,7 +87,7 @@ def main():
                 )
             )
         elif args.command in ("install-live", "remove-live"):
-            print(runtime.install(remove=args.command == "remove-live"))
+            print(runtime.install(remove=args.command == "remove-live", trade=args.trade))
             print("Restart PoB2 to load the changed module.")
         else:
             print(

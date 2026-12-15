@@ -1,0 +1,341 @@
+"""Generate and score locally. Only an explicit start can enqueue a native Trader request."""
+
+import itertools
+import json
+import math
+import re
+import time
+from decimal import Decimal
+
+from .files import atomic, sha
+
+METRICS = (
+    "Life",
+    "EnergyShield",
+    "Evasion",
+    "Armour",
+    "BlockChance",
+    "TotalEHP",
+    "PhysicalMaximumHitTaken",
+    "ChaosMaximumHitTaken",
+    "FireMaximumHitTaken",
+    "ColdMaximumHitTaken",
+    "LightningMaximumHitTaken",
+    "FireResistTotal",
+    "ColdResistTotal",
+    "LightningResistTotal",
+    "ChaosResistTotal",
+    "Str",
+    "Dex",
+    "Int",
+    "ReqStr",
+    "ReqDex",
+    "ReqInt",
+    "SpiritUnreserved",
+    "ManaUnreserved",
+    "ManaPerSecondCost",
+    "CombinedDPS",
+    "TotalDPS",
+    "AverageDamage",
+    "ShockChance",
+    "CurrentShock",
+    "Speed",
+    "HitChance",
+)
+CURRENCIES = {"div": "divine", "ex": "exalted", "c": "chaos"}
+
+
+def encode(data):
+    return json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+
+
+def compact(stats, metrics=METRICS):
+    return {k: stats[k] for k in metrics if k in stats}
+
+
+def batch_options(groups, budget, pair=None):
+    seen = set()
+    limit = Decimal(str(budget))
+    pools = {}
+    for group in groups:
+        pool = pools[group["slot"]] = []
+        for row in group["rows"]:
+            key = group["slot"], row["key"]
+            if key in seen or not 0 < Decimal(str(row["price"])) <= limit:
+                continue
+            seen.add(key)
+            item = dict(row, slot=group["slot"])
+            pool.append(item)
+            yield [item]
+    if pair:
+        if len(set(pair)) != 2 or set(pair) - pools.keys():
+            raise ValueError("Choose two different searched slots.")
+        for a, b in itertools.product(*(pools[k] for k in pair)):
+            if a["key"] != b["key"] and Decimal(str(a["price"])) + Decimal(str(b["price"])) <= limit:
+                yield [a, b]
+
+
+class Market:
+    def __init__(self, runtime, store=None):
+        self.runtime = runtime
+        self.store = store or runtime.root / "market"
+
+    def snapshot(self):
+        data = self.runtime.live()
+        hero = data["hero"]
+        if not hero.get("trade"):
+            raise ValueError("Install the trade-enabled bridge and restart PoB.")
+        if not hero.get("lastLeague"):
+            raise ValueError("The live build needs an imported league.")
+        return data
+
+    def request(self, token, mode, **args):
+        return self.runtime.live(dict(mode="trade_" + mode, token=token, **args))
+
+    def export(self, hero):
+        xml = self.request(hero["token"], "export")["xml"]
+        return {"xml": xml, "name": hero["build"]}
+
+    def evaluate(self, source, **kwargs):
+        result = self.runtime.worker(dict(source, market=kwargs))
+        if "error" in result:
+            raise ValueError(result["error"])
+        return result
+
+    def prepare(self, snapshot, jobs, currency, budget, *, skill=None, no_banner=False, context=None):
+        h = snapshot["hero"]
+        if not 1 <= len(jobs) <= 11 or len({j["slot"] for j in jobs}) != len(jobs):
+            raise ValueError("Specify 1 to 11 unique equipped slots.")
+        if currency not in CURRENCIES or not math.isfinite(budget) or budget <= 0:
+            raise ValueError("Provide a positive budget and currency.")
+        for job in jobs:
+            if (
+                not job["weights"]
+                or len(job["weights"]) > 8
+                or any(
+                    not 0 < w["weightMult"] <= 1000
+                    or not re.fullmatch(r"[A-Za-z0-9_]{1,64}", w["stat"])
+                    for w in job["weights"]
+                )
+            ):
+                raise ValueError("Use one to eight positive stat weights.")
+        source = self.export(h)
+        params = {"skill": skill, "noBanner": no_banner}
+        result = self.evaluate(source, jobs=jobs, limit=budget, currency=CURRENCIES[currency], **params)
+        summaries = {}
+        payload = []
+        for job, row in zip(jobs, result["queries"], strict=True):
+            query = row["query"]
+            price = query["filters"]["trade_filters"]["filters"]["price"]
+            if (
+                not row["weights"]
+                or query["status"]["option"] != "securable"
+                or price.get("max") != budget
+                or price.get("option") != CURRENCIES[currency]
+            ):
+                raise ValueError("Native query failed budget or weight checks.")
+            if job.get("pdps"):
+                query["filters"]["equipment_filters"] = {"filters": {"pdps": {"min": job["pdps"]}}}
+                if len(row["weights"]) >= 31:
+                    query["stats"][0]["filters"].pop()
+                    row["weights"].pop()
+            body = encode({"query": query, "sort": {"statgroup.0": "desc"}}).decode()
+            payload.append({"slot": job["slot"], "body": body})
+            summaries[job.get("name", job["slot"])] = {
+                "slot": job["slot"],
+                "weights": row["weights"],
+                "required": job.get("required", []),
+                "tested": row["tested"],
+                "metric": job["weights"][0]["stat"],
+                "baseline": compact(result["base"], [w["stat"] for w in job["weights"]]),
+            }
+        plan = {
+            "token": h["token"],
+            "league": h["lastLeague"],
+            "budget": budget,
+            "currency": currency,
+            "jobs": payload,
+            "inputs": jobs,
+            "params": params,
+            "context": context or {},
+            "created": time.time_ns(),
+        }
+        raw = encode(plan)
+        key = sha(raw)
+        atomic(self.store / "plans" / (key + ".json"), raw)
+        return {
+            "plan_id": key,
+            "submitted": False,
+            "source": "live",
+            "league": plan["league"],
+            "budget": budget,
+            "currency": currency,
+            "queries": summaries,
+            "hero": result["hero"],
+            "base": compact(result["base"]),
+        }
+
+    def start(self, plan_id):
+        if not re.fullmatch("[a-f0-9]{64}", plan_id):
+            raise ValueError("Invalid plan ID.")
+        raw = (self.store / "plans" / (plan_id + ".json")).read_bytes()
+        if sha(raw) != plan_id:
+            raise ValueError("Plan changed. Generate a new plan.")
+        plan = json.loads(raw)
+        run = plan_id[:24]
+        directory = self.store / "runs" / run
+        result = {
+            "run_id": run,
+            "source": "live",
+            "state": "queued",
+            "budget": plan["budget"],
+            "currency": plan["currency"],
+        }
+        if directory.exists():
+            return dict(result, state="check_run", repeated=True)
+        hero = self.snapshot()["hero"]
+        if (
+            plan["token"] != hero["token"]
+            or plan["league"] != hero["lastLeague"]
+            or time.time_ns() - plan["created"] > 900 * 10**9
+        ):
+            raise ValueError("Plan expired or build changed. Recompute the weights.")
+        if hero["trade"] != "ready":
+            raise ValueError("PoB Trader: " + hero["trade"])
+        # One durable receipt BEFORE the call. A timeout is never a reason to resubmit.
+        directory.mkdir(parents=True, exist_ok=False)
+        atomic(directory / "plan.json", raw)
+        atomic(self.store / "last.json", encode(result))
+        try:
+            ack = self.request(
+                plan["token"],
+                "start",
+                id=run,
+                jobs=plan["jobs"],
+                currency=CURRENCIES[plan["currency"]],
+                league=plan["league"],
+                limit=plan["budget"],
+            )
+        except (RuntimeError, OSError) as exc:
+            return dict(result, state="unconfirmed", warning=str(exc))
+        except ValueError as exc:
+            return dict(result, state="rejected", warning=str(exc))
+        return dict(result, submitted=True, state=ack["state"], reason=ack.get("reason"))
+
+    def read(self, run, wait=0):
+        if not re.fullmatch("[a-f0-9]{24}", run):
+            raise ValueError("Invalid run ID.")
+        folder = self.store / "runs" / run
+        raw = (folder / "plan.json").read_bytes()
+        if sha(raw)[:24] != run:
+            raise ValueError("Run metadata changed.")
+        plan = json.loads(raw)
+        cache = folder / "results.json"
+        deadline = time.monotonic() + wait
+        while True:
+            h = self.snapshot()["hero"]
+            if cache.exists():
+                data = json.loads(cache.read_bytes())
+            else:
+                data = self.request(h["token"], "results", id=run)
+            if data["state"] == "complete":
+                fresh = not cache.exists()
+                if fresh:
+                    atomic(cache, encode(data))
+                if fresh or (h.get("tradeRun") == run and h.get("trade") == "review_previous_run"):
+                    self.request(h["token"], "collect", id=run)
+                if h["token"] != plan["token"]:
+                    raise ValueError(
+                        "The live build changed. These results belong to the previous revision."
+                    )
+                break
+            if data["state"] != "pending" or time.monotonic() >= deadline:
+                break
+            time.sleep(0.45)
+        return plan, data, h
+
+    def trials(self, source, params, groups, metrics):
+        results = []
+        base = None
+        for start in range(0, len(groups) or 1, 100):
+            chunk = groups[start : start + 100]
+            swaps = [[{"slot": x["slot"], "raw": x["raw"]} for x in group] for group in chunk]
+            data = self.evaluate(source, swaps=swaps, metrics=metrics, **params)
+            now = compact(data["base"], metrics)
+            if base is not None and base != now:
+                raise ValueError("Unstable PoB baseline.")
+            base = now
+            results.extend(data["trials"])
+        if len(results) != len(groups):
+            raise ValueError("Incomplete simulation.")
+        return base, results, data["hero"]
+
+    def review(self, run, *, pair=None, budget=None, top=5, wait=0, metric=None, full=False):
+        plan, data, h = self.read(run, wait)
+        if data["state"] != "complete":
+            return {k: v for k, v in data.items() if k != "results"}
+        limit = plan["budget"] if budget is None else budget
+        if not 0 < limit <= plan["budget"]:
+            raise ValueError("Review budget cannot exceed the search budget.")
+        source = self.export(h)
+        groups = list(batch_options(data["results"], limit, pair))
+        weights = {j["slot"]: j["weights"] for j in plan["inputs"]}
+        stats = set(METRICS) | {w["stat"] for ws in weights.values() for w in ws}
+        base, trials, hero = self.trials(source, plan["params"], groups, sorted(stats))
+        rows = []
+        for group, trial in zip(groups, trials, strict=True):
+            values = trial.get("stats", {})
+            diffs = {
+                k: round((v / base[k] - 1) * 100, 3) for k, v in values.items() if base.get(k, 0) > 0
+            }
+            flags = [trial["error"]] if "error" in trial else []
+            if trial.get("unparsed"):
+                flags.append("unparsed_mods")
+            for key in ("SpiritUnreserved", "ManaUnreserved"):
+                if values.get(key, 0) < 0:
+                    flags.append(key)
+            for key in ("Str", "Dex", "Int"):
+                if values.get(key, 0) < values.get("Req" + key, 0):
+                    flags.append(key)
+            ws = weights[group[0]["slot"]]
+            score = sum(diffs.get(w["stat"], 0) * w["weightMult"] for w in ws) / sum(
+                w["weightMult"] for w in ws
+            )
+            cost = sum(Decimal(str(x["price"])) for x in group)
+            rows.append(
+                {
+                    "name": " + ".join(trial.get("names", [])),
+                    "cost": float(cost),
+                    "left": round(limit - float(cost), 6),
+                    "offers": [{"slot": x["slot"], "key": x["key"], "cost": x["price"]} for x in group],
+                    "changes": diffs,
+                    "stats": values,
+                    "score": diffs.get(metric, 0) if metric else round(score, 3),
+                    "flags": flags,
+                    "checks": [],
+                    "unparsed": trial.get("unparsed", []),
+                }
+            )
+        if self.snapshot()["hero"]["token"] != plan["token"]:
+            raise ValueError("Live build changed during evaluation.")
+        result = {
+            "run_id": run,
+            "state": "complete",
+            "source": "live",
+            "hero": hero,
+            "base": base,
+            "budget": limit,
+            "currency": plan["currency"],
+            "league": plan["league"],
+            "checked": len(rows),
+            "received": sum(len(g["rows"]) for g in data["results"]),
+        }
+        if full:
+            return result, plan, source, rows, groups, data
+        allowed = sorted((r for r in rows if not r["flags"]), key=lambda r: (-r["score"], r["cost"]))
+        result["bestSingles"] = [r for r in allowed if len(r["offers"]) == 1][:top]
+        result["bestPairs"] = [r for r in allowed if len(r["offers"]) == 2][:top]
+        result["eligible"] = len(allowed)
+        keys = {x["key"] for row in result["bestSingles"] + result["bestPairs"] for x in row["offers"]}
+        result["items"] = {r["key"]: r["raw"][:2048] for g in groups for r in g if r["key"] in keys}
+        return result

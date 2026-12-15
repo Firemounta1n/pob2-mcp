@@ -1,4 +1,4 @@
-"""MCP tools for the configured local installation. No game, account or trade API."""
+"""MCP tools for the configured local installation. Networking stays inside PoB."""
 
 import asyncio
 import hashlib
@@ -9,6 +9,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from .files import build_path, builds, publish, sha, verify
+from .market import Market
 from .models import Change, Digest, Edit, Name, Sets, Token
 from .runtime import Runtime
 
@@ -34,7 +35,7 @@ def summary(data):
     return {k: data[k] for k in ("hero", "nodes", "source", "sha256") if k in data}
 
 
-def create(runtime: Runtime, writable=False, live=False):
+def create(runtime: Runtime, writable=False, live=False, trade=False):
     server = FastMCP(
         "pob2-mcp",
         log_level="WARNING",
@@ -53,6 +54,7 @@ def create(runtime: Runtime, writable=False, live=False):
             "version": runtime.version,
             "bridge": runtime.state(),
             "liveEnabled": live,
+            "tradeEnabled": trade and live,
             "writable": writable,
         }
         if live:
@@ -60,6 +62,19 @@ def create(runtime: Runtime, writable=False, live=False):
                 result["live"] = (await asyncio.to_thread(runtime.live))["hero"]
             except (ValueError, RuntimeError, OSError) as exc:
                 result["live"] = {"error": str(exc)}
+                try:
+                    marker = runtime.bridge / "bridge.status"
+                    state = marker.read_text(encoding="ascii").split()[0]
+                    if state in {
+                        "started",
+                        "active",
+                        "expired_ticket",
+                        "invalid_ticket",
+                        "claim_failed",
+                    }:
+                        result["lastBridgeEvent"] = {"state": state, "at": marker.stat().st_mtime}
+                except (OSError, ValueError, IndexError):
+                    pass
         return result
 
     @server.tool(annotations=READ)
@@ -119,6 +134,8 @@ def create(runtime: Runtime, writable=False, live=False):
             data["bestIndex"] = (max if maximize else min)(valid, key=lambda row: row["value"])["index"]
         return data
 
+    if trade and live:
+        register_market(server, Market(runtime))
     if not writable:
         return server
 
@@ -193,3 +210,62 @@ def create(runtime: Runtime, writable=False, live=False):
         return await asyncio.to_thread(runtime.save_live, token, name, overwrite_sha256)
 
     return server
+
+
+Positive = Annotated[float, Field(gt=0, allow_inf_nan=False)]
+RunId = Annotated[str, Field(pattern="^[a-f0-9]{24}$")]
+
+
+def register_market(server, market):
+    @server.tool(annotations=READ)
+    async def pob_trade_weights(
+        slots: Annotated[list[Name], Field(min_length=1, max_length=11)],
+        weights: dict[str, Positive],
+        currency: Literal["div", "ex", "c"],
+        budget: Positive,
+        skill: Name | None = None,
+        minimums: dict[Name, Positive] | None = None,
+    ) -> dict[str, Any]:
+        """Prepare local Find Best filters from the open build. No market request.
+        Use equipped PoB slot names, numeric stats such as Life or CombinedDPS and optional
+        minimums keyed by trade stat ID. Skill defaults to the current skill. Inspect before sending.
+        """
+        jobs = [
+            {
+                "slot": slot,
+                "weights": [{"stat": k, "weightMult": v} for k, v in weights.items()],
+                "required": [{"tradeId": k, "value": v} for k, v in (minimums or {}).items()],
+            }
+            for slot in slots
+        ]
+        snapshot = await asyncio.to_thread(market.snapshot)
+        return await asyncio.to_thread(market.prepare, snapshot, jobs, currency, budget, skill=skill)
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=True
+        )
+    )
+    async def pob_trade_search(
+        plan_id: Digest, wait_seconds: Annotated[int, Field(ge=0, le=45)] = 20
+    ) -> dict[str, Any]:
+        """Only on an explicit market request and budget. Submit once via authenticated PoB.
+        Evaluate returned listings on the live build. On pending/timeout use pob_trade_review only.
+        """
+        sent = await asyncio.to_thread(market.start, plan_id)
+        if sent["state"] not in ("pending", "complete") or not wait_seconds:
+            return sent
+        try:
+            return await asyncio.to_thread(market.review, sent["run_id"], wait=wait_seconds)
+        except (RuntimeError, ValueError, OSError) as exc:
+            return dict(sent, warning=str(exc))
+
+    @server.tool(annotations=READ)
+    async def pob_trade_review(
+        run_id: RunId,
+        pair: Annotated[list[Name], Field(min_length=2, max_length=2)] | None = None,
+        budget: Positive | None = None,
+        top: Annotated[int, Field(ge=1, le=10)] = 5,
+    ) -> dict[str, Any]:
+        """Check an existing run without sending another search. Optionally compare pairs under one budget."""
+        return await asyncio.to_thread(market.review, run_id, pair=pair, budget=budget, top=top)
