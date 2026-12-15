@@ -1,0 +1,103 @@
+"""CLI for local installation selection and explicit Live bridge management."""
+
+import argparse
+import json
+import os
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from .files import atomic
+from .runtime import VERSION, Runtime
+
+
+def discover():
+    # Only setup may suggest a location. Never execute a DLL from the client's working directory.
+    roots = [Path.home() / "Downloads", Path.home() / "Documents"]
+    roots.extend(Path(os.environ[k]) for k in ("ProgramFiles", "LOCALAPPDATA") if k in os.environ)
+    return [
+        p.resolve()
+        for r in roots
+        for pattern in ("Path*Building*", "PoB2*")
+        for p in r.glob(pattern)
+        if (p / "Modules/Main.lua").is_file() and (p / "lua51.dll").is_file()
+    ]
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="pob2-mcp")
+    parser.add_argument(
+        "command",
+        nargs="?",
+        choices=("serve", "setup", "doctor", "install-live", "remove-live"),
+        default="serve",
+    )
+    parser.add_argument("--home", type=Path, help="Trusted portable PoB2 installation directory")
+    parser.add_argument("--live", action="store_true", help="Allow an already installed local bridge")
+    parser.add_argument("--allow-write", action="store_true", help="Register editing and saving tools")
+    args = parser.parse_args()
+    settings = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "pob2-mcp" / "home.txt"
+    try:
+        home = args.home or os.environ.get("POB2_HOME")
+        if not home and args.command == "setup":
+            options = discover()
+            for idx, candidate in enumerate(options, 1):
+                print(f"{idx}. {candidate}")
+            if not sys.stdin.isatty():
+                parser.error("Pass --home with a trusted portable installation.")
+            answer = input("Trusted installation path or number: ").strip().strip('"')
+            home = (
+                options[int(answer) - 1]
+                if answer.isdigit() and 1 <= int(answer) <= len(options)
+                else answer
+            )
+        if not home and settings.exists():
+            home = settings.read_text(encoding="utf-8").strip()
+        if not home:
+            parser.error("Run setup --home PATH or configure POB2_HOME.")
+        runtime = Runtime(home)
+        if not all(
+            (runtime.home / p).exists()
+            for p in ("Modules/Main.lua", "lua51.dll", "Launch.lua", "Builds")
+        ):
+            parser.error("Expected a portable Windows PoB2 installation with a Builds directory.")
+        if args.command == "serve":
+            from .server import create
+
+            create(runtime, writable=args.allow_write, live=args.live).run(transport="stdio")
+            return
+        if args.command == "setup":
+            atomic(settings, str(runtime.home).encode())
+            print(
+                json.dumps(
+                    {
+                        "mcpServers": {
+                            "pob2": {
+                                "command": "pob2-mcp",
+                                "args": ["serve", "--home", str(runtime.home)],
+                            }
+                        }
+                    },
+                    indent=2,
+                )
+            )
+        elif args.command in ("install-live", "remove-live"):
+            print(runtime.install(remove=args.command == "remove-live"))
+            print("Restart PoB2 to load the changed module.")
+        else:
+            print(
+                json.dumps(
+                    {
+                        "version": runtime.version,
+                        "testedVersion": VERSION,
+                        "bridge": runtime.state(),
+                        "nativePlatform": os.name == "nt" and sys.maxsize > 2**32,
+                    }
+                )
+            )
+    except (OSError, ValueError, RuntimeError, ET.ParseError, AttributeError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

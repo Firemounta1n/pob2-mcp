@@ -1,0 +1,164 @@
+"""Version-gated local runtime, headless subprocess and optional file bridge."""
+
+import json
+import os
+import secrets
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from .files import atomic, build_path, publish, sha, verify
+
+PACKAGE = Path(__file__).parent
+VERSION = "0.26.0"
+ORIGINAL = "1d1cd5dcb767bd2fef78dfdb908183a787ec80a98fe732b344fccf2ecfc514af"
+
+
+def patch(source):
+    frame = b"function main:OnFrame()"
+    call = b'self:CallMode("OnFrame", self.inputEvents, self.viewPort)'
+    if sha(source) != ORIGINAL or source.count(frame) != 1 or source.count(call) != 1:
+        raise ValueError("Unrecognized Main.lua. Refusing to modify it.")
+    code = (PACKAGE / "snapshot.lua").read_bytes() + b"\n" + (PACKAGE / "control.lua").read_bytes()
+    # CLI stubs have an empty script path. They must never claim GUI tickets.
+    code += b'\nlocal heroNative = (GetScriptPath() or ""):match("^%a:")\n'
+    hook = b"\n\tif heroNative then pcall(heroPoll, self) end"
+    return source.replace(frame, code + frame).replace(call, call + hook)
+
+
+class Runtime:
+    def __init__(self, home):
+        self.home = Path(home).resolve()
+        self.builds = self.home / "Builds"
+        self.main = self.home / "Modules/Main.lua"
+        self.root = self.home / "PobMcp"
+        self.bridge = self.root / "bridge"
+        self.backup = self.root / "Main.original.lua"
+        self.version = ET.parse(self.home / "manifest.xml").find("Version").attrib["number"]
+
+    def state(self):
+        current = self.main.read_bytes()
+        if sha(current) == ORIGINAL:
+            return "original"
+        if self.backup.is_file():
+            original = self.backup.read_bytes()
+            if sha(original) == ORIGINAL and patch(original) == current:
+                return "installed"
+        return "modified"
+
+    def install(self, remove=False):
+        for p in (self.main, self.main.parent, self.root, self.bridge, self.backup):
+            if p.is_symlink() or p.is_junction():
+                raise ValueError("Linked installation files are unsupported.")
+        current = self.main.read_bytes()
+        state = self.state()
+        if state == "modified":
+            raise ValueError("Main.lua differs from both stock and our patch. No changes made.")
+        if remove:
+            if state == "original":
+                return state
+            new = self.backup.read_bytes()
+            if sha(new) != ORIGINAL or patch(new) != current:
+                raise ValueError("Cannot verify the original.")
+        else:
+            if state == "installed":
+                return state
+            new = patch(current)
+            self.worker({"compile": new.decode()})
+            if not self.backup.exists():
+                atomic(self.backup, current)
+            if self.backup.read_bytes() != current:
+                raise ValueError("Existing backup differs from stock Main.lua.")
+            self.bridge.mkdir(parents=True, exist_ok=True)
+        if self.main.read_bytes() != current:
+            raise ValueError("Main.lua changed during setup.")
+        atomic(self.main, new)
+        if self.main.read_bytes() != new:
+            raise RuntimeError("Could not verify the installed file.")
+        return self.state()
+
+    def worker(self, payload):
+        if self.version != VERSION or os.name != "nt" or sys.maxsize < 2**32:
+            raise RuntimeError(
+                f"Native calculations require 64-bit Windows and portable PoB2 {VERSION}."
+            )
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-I", "-X", "utf8", str(PACKAGE / "worker.py")],
+                cwd=self.home,
+                input=json.dumps(payload, allow_nan=False).encode(),
+                capture_output=True,
+                check=False,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+                timeout=100,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise TimeoutError("Calculation exceeded 100 seconds.") from exc
+        if proc.returncode:
+            raise ValueError("PoB rejected the calculation. Check the build and runtime version.")
+        return json.loads(proc.stdout)
+
+    def evaluate(self, name, expected=None, **params):
+        body = build_path(name, self.builds).read_bytes()
+        verify(body)
+        digest = sha(body)
+        if expected is not None and digest != expected:
+            raise ValueError("Source changed. Refresh pob_builds.")
+        result = self.worker(dict(name=name, xml=body.decode("utf-8-sig"), **params))
+        if "error" in result:
+            raise ValueError(result["error"])
+        return dict(result, source="saved", sha256=digest)
+
+    def live(self, command=None, timeout=None):
+        if self.version != VERSION or self.state() != "installed":
+            raise ValueError("Live bridge unavailable. Check pob_status and restart PoB after setup.")
+        import msvcrt
+
+        with (self.bridge / "lock").open("a+b") as lock:
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError as exc:
+                raise RuntimeError("Another client is using the bridge.") from exc
+            nonce = secrets.token_hex(16)
+            request, response = self.bridge / "read", self.bridge / (nonce + ".json")
+            timeout = timeout or (8 if command else 3)
+            ticket = f"{nonce}:{int(time.time() + timeout)}".encode()
+            if command is not None:
+                ticket += json.dumps(command, allow_nan=False, ensure_ascii=False).encode()
+            if len(ticket) > 131072:
+                raise ValueError("Command too large. Split the changes.")
+            try:
+                atomic(request, ticket)
+                deadline = time.monotonic() + timeout
+                while time.monotonic() < deadline:
+                    if response.exists():
+                        data = json.loads(response.read_bytes())
+                        if "error" in data:
+                            raise ValueError(f"{data['error']}. Check live state before continuing.")
+                        return data
+                    time.sleep(0.04)
+                raise TimeoutError("No confirmation from PoB. Check live state. Do not retry writes.")
+            finally:
+                request.unlink(missing_ok=True)
+                response.unlink(missing_ok=True)
+
+    def save_live(self, token, name, overwrite_sha256=None):
+        path = build_path(name, self.builds)
+        if overwrite_sha256 is None and path.exists():
+            raise ValueError("Choose an unused copy name.")
+        export = self.live({"mode": "save", "token": token})
+        if overwrite_sha256 is not None and (
+            not export.get("file") or Path(export["file"]).resolve() != path.resolve()
+        ):
+            raise ValueError("Only the current live file can be overwritten.")
+        result = publish(path, export["xml"].encode(), overwrite_sha256, self.root / "backups")
+        result["liveMarkedSaved"] = False
+        if overwrite_sha256:
+            try:
+                ack = self.live({"mode": "saved", "token": token, "ticket": export["ticket"]})
+                result["liveMarkedSaved"] = not ack["hero"]["unsaved"]
+            except (ValueError, KeyError, RuntimeError, OSError):
+                result["warning"] = "File saved. Check live state before further commands."
+        return result

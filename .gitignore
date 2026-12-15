@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.venv/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+*.xml
+*.json
+*.log
+*.db
+.env*
+PobMcp/
+Builds/
+uv.lock
