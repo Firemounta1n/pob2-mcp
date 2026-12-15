@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pob2-mcp"
-version = "0.2.0"
+version = "0.2.1"
 description = "Local Path of Building 2 calculations and live build editing over MCP"
 readme = "README.md"
 requires-python = ">=3.12"

@@ -67,6 +67,7 @@ def create(runtime: Runtime, writable=False, live=False, trade=False):
                     state = marker.read_text(encoding="ascii").split()[0]
                     if state in {
                         "started",
+                        "background_unavailable",
                         "active",
                         "expired_ticket",
                         "invalid_ticket",
@@ -251,6 +252,7 @@ def register_market(server, market):
     ) -> dict[str, Any]:
         """Only on an explicit market request and budget. Submit once via authenticated PoB.
         Evaluate returned listings on the live build. On pending/timeout use pob_trade_review only.
+        Show offers[].tradeUrl for each recommended item. These are filtered searches. Prices can change.
         """
         sent = await asyncio.to_thread(market.start, plan_id)
         if sent["state"] not in ("pending", "complete") or not wait_seconds:
@@ -267,5 +269,7 @@ def register_market(server, market):
         budget: Positive | None = None,
         top: Annotated[int, Field(ge=1, le=10)] = 5,
     ) -> dict[str, Any]:
-        """Check an existing run without sending another search. Optionally compare pairs under one budget."""
+        """Review cached results and optional pairs under one budget. Show each offer's tradeUrl.
+        Links are filtered searches. Check name, current price and mods before trading.
+        """
         return await asyncio.to_thread(market.review, run_id, pair=pair, budget=budget, top=top)

@@ -344,7 +344,34 @@ local function respond(path, ok, data)
     if out:close() and written then os.rename(path .. ".tmp",path .. ".json") end
 end
 
+-- SimpleGraphic skips OnFrame outside the foreground unless a coroutine
+-- is suspended. Common.lua tracks coroutines weakly, so keep our worker
+-- reachable from the frame hook. Restore the engine's idle delay only
+-- in the background. Never activate a window or change input focus.
+local function backgroundWorker()
+    local ffi = require("ffi")
+    ffi.cdef[[
+        void * __stdcall GetActiveWindow(void);
+        void * __stdcall GetForegroundWindow(void);
+        void __stdcall Sleep(unsigned long ms);
+    ]]
+    local user = ffi.load("user32")
+    local sleep = ffi.C.Sleep
+    while true do
+        local active = user.GetActiveWindow()
+        if active == nil or active ~= user.GetForegroundWindow() then sleep(100) end
+        coroutine.yield()
+    end
+end
+local worker
 heroPoll = function(app)
+    if native and coroutine._list and worker ~= false then
+        worker = worker or coroutine.create(backgroundWorker)
+        if not coroutine.resume(worker) then
+            worker = false
+            mark("background_unavailable")
+        end
+    end
     if not lastState then mark("started") end
     if market then market.tick() end
     local b = app.mode=="BUILD" and app.modes.BUILD

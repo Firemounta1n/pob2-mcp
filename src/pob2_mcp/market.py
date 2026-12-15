@@ -1,11 +1,14 @@
 """Generate and score locally. Only an explicit start can enqueue a native Trader request."""
 
+import base64
+import gzip
 import itertools
 import json
 import math
 import re
 import time
 from decimal import Decimal
+from urllib.parse import quote
 
 from .files import atomic, sha
 
@@ -47,6 +50,29 @@ CURRENCIES = {"div": "divine", "ex": "exalted", "c": "chaos"}
 
 def encode(data):
     return json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+
+
+def trade_link(league, item, selector):
+    """Match the cached offer on the trade site without a new request or seller data."""
+    if not league or league in {".", ".."} or re.search(r"[/\\\x00-\x1f]", league):
+        raise ValueError("Invalid trade league.")
+    # Prices change after collection. For distinctive items match stable properties
+    # only. Keep the original buyout as a tie-breaker for sparse stat matches.
+    filters = {}
+    if level := selector.get("itemLevel"):
+        filters["type_filters"] = {"filters": {"ilvl": {"min": level, "max": level}}}
+    if len(selector["filters"]) < 3:
+        price = {"option": item["currency"], "min": item["price"], "max": item["price"]}
+        filters["trade_filters"] = {"filters": {"price": price}}
+    query = {
+        "status": {"option": "securable"},
+        "filters": filters,
+        "stats": [{"type": "and", "filters": selector["filters"]}],
+    }
+    if selector.get("base"):
+        query["type"] = selector["base"]
+    block = base64.urlsafe_b64encode(gzip.compress(encode(query), mtime=0)).decode("ascii")
+    return f"https://www.pathofexile.com/trade2/search/poe2/{quote(league, safe='')}/{block}"
 
 
 def compact(stats, metrics=METRICS):
@@ -283,6 +309,7 @@ class Market:
         stats = set(METRICS) | {w["stat"] for ws in weights.values() for w in ws}
         base, trials, hero = self.trials(source, plan["params"], groups, sorted(stats))
         rows = []
+        links = {}
         for group, trial in zip(groups, trials, strict=True):
             values = trial.get("stats", {})
             diffs = {
@@ -302,12 +329,23 @@ class Market:
                 w["weightMult"] for w in ws
             )
             cost = sum(Decimal(str(x["price"])) for x in group)
+            offers = []
+            for index, item in enumerate(group):
+                key = item["key"]
+                offer = {"slot": item["slot"], "key": key, "cost": item["price"]}
+                if trial.get("selectors"):
+                    selector = trial["selectors"][index]
+                    if selector.get("base"):
+                        if key not in links:
+                            links[key] = trade_link(plan["league"], item, selector)
+                        offer.update(name=trial["names"][index], tradeUrl=links[key])
+                offers.append(offer)
             rows.append(
                 {
                     "name": " + ".join(trial.get("names", [])),
                     "cost": float(cost),
                     "left": round(limit - float(cost), 6),
-                    "offers": [{"slot": x["slot"], "key": x["key"], "cost": x["price"]} for x in group],
+                    "offers": offers,
                     "changes": diffs,
                     "stats": values,
                     "score": diffs.get(metric, 0) if metric else round(score, 3),
@@ -327,6 +365,7 @@ class Market:
             "budget": limit,
             "currency": plan["currency"],
             "league": plan["league"],
+            "tradeUrlKind": "filtered_search",
             "checked": len(rows),
             "received": sum(len(g["rows"]) for g in data["results"]),
         }

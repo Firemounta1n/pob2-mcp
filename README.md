@@ -96,14 +96,14 @@ Use a fresh token for each command. On a timeout or stale token, check the actua
 
 The optional [Lua bridge](src/pob2_mcp/market.lua) ships with the server. Installing it patches only `Modules/Main.lua`. Stock Trader files stay in place. The MCP client starts the server over stdio. PoB handles sign-in, market requests and rate limiting. Leave the Trader window closed. There is no CLI switch to enable for each search.
 
-**Install or upgrade.** Complete Quick start above. If you already have 0.1.0, stop the MCP server, close PoB2 and run these commands from the cloned repository.
+**Install or upgrade.** Complete Quick start above. If you already have 0.1.0 or 0.2.0, stop the MCP server, close PoB2 and run these commands from the cloned repository.
 
 ```powershell
 git pull --ff-only
 uv tool install . --python 3.13 --force
 ```
 
-With PoB2 closed, run the following for either a fresh installation or an upgrade. The installer recognizes the original module and the 0.1.0 bridge with its intact backup. If it reports an unknown modification, use a clean portable installation.
+With PoB2 closed, run the following for either a fresh installation or an upgrade. The installer recognizes the original module and the 0.1.0 and 0.2.0 bridges with intact backups. If it reports an unknown modification, use a clean portable installation.
 
 ```powershell
 pob2-mcp install-live --trade
@@ -125,7 +125,7 @@ Expect `installed-trade`. Update your client's entry and reconnect. Add `--allow
 
 Open PoB2, sign in through PoB and load a character with an imported league. Close modal dialogs and keep PoB processing frames. Call `pob_status`. Check `tradeEnabled`, `live.trade` and the selected build. A disk status of `installed-trade` alone does not confirm the running process loaded the bridge.
 
-On a live timeout, check that the correct portable copy is running with its own folder as the working directory. Restore the window if minimized. An optional `lastBridgeEvent` records the last state transition and its file timestamp. `started` means the bridge reached a frame, `active` means it claimed a ticket, and `claim_failed` indicates a file access problem. An old marker can outlive the process.
+On a live timeout, check that the correct portable copy is running with its own folder as the working directory. Restore the window if minimized. The bridge keeps processing frames when another window has focus, with a 100 ms background delay. An optional `lastBridgeEvent` records the last state transition and its file timestamp. `started` means the bridge reached a frame, `background_unavailable` means the idle worker failed to start, `active` means the bridge claimed a ticket, and `claim_failed` indicates a file access problem. An old marker can outlive the process.
 
 1. **Prepare locally.** Read the live equipment and stats with `pob_snapshot`. Call `pob_trade_weights` with exact equipped slot names, one to eight positive stat weights, a budget and currency (`div`, `ex` or `c`). Optionally pass an active gem name in `skill` and a `minimums` object mapping trade stat IDs to positive values. Here is a two-ring example.
 
@@ -136,6 +136,8 @@ On a live timeout, check that the correct portable copy is running with its own 
    The server runs PoB's Find Best generator against a detached copy of the active sets, including unsaved edits. This needs the local `Data/QueryMods.lua` file. Inspect the returned league, baseline, filters and `submitted=false`.
 2. **Search once.** Only on an explicit market request, with `live.trade=ready`, pass the returned `plan_id` to `pob_trade_search`. Plans expire after 15 minutes or a live build change. PoB searches slots in sequence with the full price ceiling per slot and fetches up to 20 listings each. The server waits up to 20 seconds by default (`wait_seconds` accepts 0–45). It simulates completed results without equipping or saving anything in the open build.
 3. **Review.** Pass `run_id` to `pob_trade_review` for pending results or to compare cached listings again. Add `"pair":["Ring 1","Ring 2"]` to test both replacements together under one total budget. A listing cannot fill both slots. You can lower `budget` or set `top` from 1 to 10. Scores use weighted percentage changes from the baseline. Verify item text, relevant skill conditions, fees and availability yourself.
+
+Each ranked result includes an `offers` array. Use each offer's `name`, `cost` and `tradeUrl` to show separate links for both items in a pair. The URL uses PoB's compressed search format and filters by league, base, item level when available and recognized modifier rolls. With fewer than three matched rolls it also filters by the original price. Otherwise it can find a repriced item. The returned cost and budget calculation always reflect the original snapshot. It contains no seller name or login data. Creating a link does not contact the market. A filtered search can match multiple items or none after a sale or price change. Check the name, item details and current price before trading.
 
 If the connection times out, check `live.tradeRun` and review that run before doing anything else. Never automatically repeat a search. `busy` means the current batch is running. For `review_previous_run`, collect the last run before starting another. For `login_required`, sign in within PoB. For `missing_league`, load an imported build. Keep the same live revision throughout the search and review.
 
@@ -155,7 +157,7 @@ Pass up to 64 operations. Use the tool schema for the supported config keys and 
 
 The bridge exchanges short-lived files under `PobMcp/bridge`. Treat local processes with access to that folder as trusted. The token checks for stale edits. It is not an authentication mechanism. A live save transfers XML locally between PoB and the server. Keep that folder and backups private. Your MCP client may send returned build details to its model provider. Use only builds and installations you trust.
 
-PoB keeps the login credentials. The bridge returns item text and prices and omits seller names and whisper data. Treat listing text as untrusted data. This independent project never sends whispers, purchases items or controls the game. Version 0.2 targets the portable Windows release. Other versions, nested build folders and custom build directories are outside the tested scope.
+PoB keeps the login credentials. The bridge returns item text and prices and omits seller names and whisper data. Treat listing text as untrusted data. This independent project never sends whispers, purchases items or controls the game. Version 0.2.1 targets the portable Windows release. Other versions, nested build folders and custom build directories are outside the tested scope.
 
 ## Development
 

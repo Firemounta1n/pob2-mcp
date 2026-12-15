@@ -1,5 +1,6 @@
 """Version-gated local runtime, headless subprocess and optional file bridge."""
 
+import errno
 import json
 import os
 import secrets
@@ -18,7 +19,14 @@ ORIGINALS = {
     "1d1cd5dcb767bd2fef78dfdb908183a787ec80a98fe732b344fccf2ecfc514af",
     "7ee33ef0aa97aedf5a953641ce29622abefe94f9329a4392c8b8d2e61cabe5e5",
 }
-PREVIOUS = "d8670f370195b0db212656cd076dc4b907c2361b370354dcf4bfe53cd1db61e8"
+PREVIOUS = {
+    "d8670f370195b0db212656cd076dc4b907c2361b370354dcf4bfe53cd1db61e8",
+    # 0.2.0 without / with Trader, for both stock line endings.
+    "8e92a8a28754e13904163e1f9e522a7b5dc6f1d5611e428795f02fb9cd3308e9",
+    "ece4b83ed599e8e9cfcac7e1084b335d57681c9cde058d7b63996ef2abb5227e",
+    "b9377f1bf05a24f36a3a3785fdd0b7f7c5ef59dc2950099665b9700c7b79a9f2",
+    "4584bcccc707fb3afeab0d6c7a2312fd66835667ae96922870db803934fc7990",
+}
 
 
 def patch(source, trade=False):
@@ -52,7 +60,7 @@ class Runtime:
         if self.backup.is_file():
             original = self.backup.read_bytes()
             if sha(original) in ORIGINALS:
-                if sha(current) == PREVIOUS:
+                if sha(current) in PREVIOUS:
                     return "previous"
                 if patch(original) == current:
                     return "installed"
@@ -129,14 +137,23 @@ class Runtime:
             raise ValueError("Live bridge unavailable. Check pob_status and restart PoB after setup.")
         import msvcrt
 
+        timeout = timeout or (8 if command else 3)
         with (self.bridge / "lock").open("a+b") as lock:
-            try:
-                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-            except OSError as exc:
-                raise RuntimeError("Another client is using the bridge.") from exc
+            # A concurrent snapshot can own the mailbox for one or two frames.
+            # Wait before publishing a ticket, never replay a submitted command.
+            lock_deadline = time.monotonic() + min(timeout, 2.0)
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as exc:
+                    if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                        raise
+                    if time.monotonic() >= lock_deadline:
+                        raise RuntimeError("Another client is using the bridge.") from exc
+                    time.sleep(0.04)
             nonce = secrets.token_hex(16)
             request, response = self.bridge / "read", self.bridge / (nonce + ".json")
-            timeout = timeout or (8 if command else 3)
             ticket = f"{nonce}:{int(time.time() + timeout)}".encode()
             if command is not None:
                 ticket += json.dumps(command, allow_nan=False, ensure_ascii=False).encode()

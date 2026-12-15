@@ -1,5 +1,7 @@
 """Optional Windows integration tests against a local, trusted stock runtime."""
 
+import base64
+import gzip
 import json
 import os
 import tempfile
@@ -68,6 +70,14 @@ frame()
 app.main.modes.BUILD:ResetModFlags()
 app.main.modes.BUILD.dbFileName="./Builds/Example.xml"
 if opts.market then
+    -- Simulate the renderer's inactive-window check after weak references
+    -- have been collected. The bridge must keep a yielded thread alive.
+    collectgarbage()
+    local polling = false
+    for co in pairs(coroutine._list()) do
+        if coroutine.status(co)=="suspended" then polling=true end
+    end
+    assert(polling)
     app.main.modes.BUILD.importTab.lastLeague="Test League"
     app.main.api={authToken="fixture",ValidateAuth=function(_,callback) callback(true,false) end}
     local calls=0
@@ -176,6 +186,10 @@ class NativeTests(unittest.TestCase):
                 api = Market(temp)
                 base = temp.live(timeout=12)
                 self.assertEqual(base["hero"]["trade"], "ready")
+                with ThreadPoolExecutor(3) as readers:
+                    results = [readers.submit(temp.live) for _ in range(3)]
+                    for r in results:
+                        self.assertEqual(r.result()["hero"]["token"], base["hero"]["token"])
                 self.assertTrue((temp.bridge / "bridge.status").read_text().startswith("active "))
                 jobs = [
                     {"slot": s, "weights": [{"stat": "Life", "weightMult": 1}], "required": []}
@@ -190,6 +204,29 @@ class NativeTests(unittest.TestCase):
                 result = api.review(sent["run_id"], pair=["Ring 1", "Ring 2"], wait=5)
                 self.assertEqual(result["state"], "complete", result)
                 self.assertEqual(result["checked"], 3)
+                self.assertEqual(result["tradeUrlKind"], "filtered_search")
+                offers = result["bestPairs"][0]["offers"]
+                self.assertEqual(len(offers), 2)
+                for offer in offers:
+                    prefix, payload = offer["tradeUrl"].rsplit("/", 1)
+                    self.assertEqual(
+                        prefix, "https://www.pathofexile.com/trade2/search/poe2/Test%20League"
+                    )
+                    body = gzip.decompress(base64.urlsafe_b64decode(payload))
+                    self.assertNotIn(b"DO_NOT_INCLUDE", body)
+                    query = json.loads(body)
+                    self.assertEqual(query["type"], "Iron Ring")
+                    self.assertEqual(
+                        query["filters"]["type_filters"]["filters"]["ilvl"], {"min": 35, "max": 35}
+                    )
+                    self.assertEqual(
+                        query["filters"]["trade_filters"]["filters"]["price"],
+                        {"option": "divine", "min": 1, "max": 1},
+                    )
+                    self.assertEqual(query["stats"][0]["filters"][0]["value"], {"min": 90, "max": 90})
+                self.assertEqual(
+                    result["bestSingles"][0]["offers"][0]["tradeUrl"], offers[0]["tradeUrl"]
+                )
                 self.assertEqual(temp.live()["hero"]["trade"], "ready")
                 cheaper = api.review(sent["run_id"], pair=["Ring 1", "Ring 2"], budget=1)
                 self.assertEqual(cheaper["checked"], 2)

@@ -1,5 +1,8 @@
 """Public tests use only synthetic XML. No installation or character is required."""
 
+import base64
+import gzip
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +10,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from pob2_mcp.files import build_path, builds, publish, sha, verify
+from pob2_mcp.market import trade_link
 from pob2_mcp.models import Config, Equip
 from pob2_mcp.runtime import Runtime, patch
 from pob2_mcp.server import create
@@ -27,6 +31,21 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.folder.mkdir()
         self.path = self.folder / "Example.xml"
         self.path.write_bytes(XML)
+
+    def test_repriced_item_link(self):
+        item = {"currency": "divine", "price": 6}
+        stats = [{"id": f"explicit.stat_{i}", "value": {"min": i, "max": i}} for i in range(1, 4)]
+        selector = {"base": "Iron Ring", "itemLevel": 70, "filters": stats}
+        url = trade_link("Test League", item, selector)
+        self.assertEqual(url, trade_link("Test League", dict(item, price=9), selector))
+        query = json.loads(gzip.decompress(base64.urlsafe_b64decode(url.rsplit("/", 1)[1])))
+        self.assertNotIn("trade_filters", query["filters"])
+        self.assertEqual(query["stats"][0]["filters"], stats)
+        self.assertEqual(query["filters"]["type_filters"]["filters"]["ilvl"], {"min": 70, "max": 70})
+        self.assertEqual(item["price"], 6)
+        for league in ("../path", "..", "Bad\nLeague"):
+            with self.assertRaises(ValueError):
+                trade_link(league, item, selector)
 
     def test_file_boundaries(self):
         for name in ("..", "../outside", "a\\b", "x.xml", "CON", "D:evil", "test.", "a\n"):

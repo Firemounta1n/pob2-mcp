@@ -1,4 +1,46 @@
 -- Runs only in the detached worker. Keep all active skills and the active sets.
+-- Resolve English modifier lines against PoB's bundled trade data. Only exact,
+-- unambiguous single rolls are useful here. Do not guess ranges or combined rolls.
+local function tradeSelectors()
+    local lookup={}
+    local ok,sections=pcall(LoadModule,"Data/TradeSiteStats")
+    for _,section in ipairs(ok and sections or {}) do
+        for _,entry in ipairs(section.entries or {}) do
+            if entry.id and entry.text and entry.type then
+                local key=entry.type..":"..entry.text
+                if lookup[key]==nil then lookup[key]=entry.id
+                elseif lookup[key]~=entry.id then lookup[key]=false end
+            end
+        end
+    end
+    return function(item,raw)
+        local result={base=item.baseName,itemLevel=item.itemLevel,filters={}}
+        local seen,remaining={},nil
+        for line in raw:gmatch("[^\r\n]+") do
+            if remaining then
+                local kind=remaining>0 and "implicit" or "explicit"
+                remaining=remaining-1
+                for flag in line:gmatch("{(%a+)}") do
+                    if flag=="crafted" or flag=="fractured" or flag=="desecrated" then kind=flag end
+                    if flag=="rune" or flag=="enchant" then kind="skip" end
+                end
+                local clean=line:gsub("{%a+}","")
+                local text,count=clean:gsub("%+?%d+%.?%d*","#")
+                local id=count==1 and lookup[kind..":"..text]
+                local value=tonumber(clean:match("%d+%.?%d*"))
+                if id and value and not seen[id] then
+                    seen[id]=true
+                    table.insert(result.filters,{id=id,value={min=value,max=value}})
+                    if #result.filters>=6 then break end
+                end
+            else
+                remaining=tonumber(line:match("^Implicits: (%d+)$"))
+            end
+        end
+        return result
+    end
+end
+
 local function evaluateMarket(b, opts)
     local tab=b.itemsTab
     if opts.skill then
@@ -61,9 +103,11 @@ local function evaluateMarket(b, opts)
             gen:FinishQuery()
         end
     end
+    local selectMods=opts.swaps and tradeSelectors()
+    local selectors={}
     local original=copyTable(tab.items,true)
     local function trial(replacements)
-        local names,unknown={},{}
+        local names,unknown,links={},{},{}
         for _,swap in ipairs(replacements) do
             local id=tab.slots[swap.slot].selItemId
             local item=new("Item"):Item(swap.raw)
@@ -74,6 +118,8 @@ local function evaluateMarket(b, opts)
             local req=item.requirements or {}
             assert(math.max(req.level or 0,req.runeLevel or 0)<=b.characterLevel)
             table.insert(names,item.name)
+            selectors[swap.raw]=selectors[swap.raw] or selectMods(item,swap.raw)
+            table.insert(links,selectors[swap.raw])
             for _,list in ipairs({item.implicitModLines,item.explicitModLines,item.enchantModLines}) do
                 for _,line in ipairs(list) do
                     if not line.modList or line.extra then table.insert(unknown,line.line or "?") end
@@ -89,7 +135,7 @@ local function evaluateMarket(b, opts)
             local v=b.calcsTab.mainOutput[key]
             if type(v)=="number" and math.abs(v)<math.huge then stats[key]=v end
         end
-        return {names=names,stats=stats,unparsed=unknown}
+        return {names=names,stats=stats,unparsed=unknown,selectors=links}
     end
     for _,swaps in ipairs(opts.swaps or {}) do
         local ok,result=pcall(trial,swaps)
