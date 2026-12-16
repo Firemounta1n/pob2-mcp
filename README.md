@@ -4,6 +4,67 @@ A local [Model Context Protocol](https://modelcontextprotocol.io/) server for [P
 
 **Target** · 64-bit Windows, Python 3.12+, portable PoB2 **0.26.0**. Use a trusted installation with a writable `Builds` folder. You supply PoB2. Standalone calculations work offline. Optional [trade search](#trade-search-through-pob) uses your signed-in PoB session.
 
+[Set up with AI](#set-up-with-ai) · [Настройка через нейросеть](#настройка-через-нейросеть) · [Manual setup](#quick-start)
+
+## Set up with AI
+
+Paste this into a local AI assistant that can run PowerShell and configure MCP, such as Codex. Replace the example folder with the one containing `Path of Building-PoE2.exe`. If your assistant only supports chat, ask it to walk you through [Quick start](#quick-start) one step at a time.
+
+```text
+Set up https://github.com/nazarovsa/pob2-mcp for this MCP client on Windows.
+My portable PoB2 folder is C:\Games\PoB2. I only want to read saved builds
+and simulate changes. Leave PoB2 and my builds untouched.
+
+1. Check the folder, Git and uv. Follow the repository's Quick start to
+   install the server, run setup --home with my folder and run doctor.
+   Stop if the version is not 0.26.0 or nativePlatform is not true.
+2. Register pob2 as a stdio server in this client's configuration format.
+   Use the full path to pob2-mcp.exe. Pass serve, --home and my PoB2
+   folder as three separate arguments. Preserve other entries.
+   Do not run install-live or enable live access, trade or writing.
+3. Tell me how to reconnect. If the tools are available, call pob_status
+   and then pob_builds. Report the version, permissions and build count.
+```
+
+After reconnecting, try *Call `pob_status` and then `pob_builds`. List my saved builds without changing anything.* Expect `liveEnabled`, `tradeEnabled` and `writable` to be `false`. If the list is empty, check for XML files directly inside `Builds`.
+
+**Optional [Live and Trade](#trade-search-through-pob).** Close PoB2 first. This step modifies `Modules/Main.lua` and keeps a backup.
+
+> Enable Live and Trade for the same PoB2 folder following the README. Keep build writes disabled. Walk me through restarting PoB2, signing in there, opening an imported build and reconnecting MCP. Verify readiness with `pob_status` without submitting a search.
+
+### Настройка через нейросеть
+
+Распакуйте portable-версию PoB2 **0.26.0** для Windows x64. Скопируйте запрос в локального ИИ-ассистента с доступом к PowerShell и настройкам MCP, например в Codex. Замените `C:\Games\PoB2` на папку, где лежит `Path of Building-PoE2.exe`. Если у чата нет доступа к компьютеру, попросите его провести вас по [ручной установке](#quick-start) по одной команде за раз.
+
+```text
+Настрой https://github.com/nazarovsa/pob2-mcp в этом MCP-клиенте на Windows.
+Папка моей portable-версии PoB2 — C:\Games\PoB2.
+Хочу читать сохранённые билды и сравнивать варианты в памяти.
+Не меняй файлы PoB2 и билды.
+
+1. Проверь папку, Git и uv. По разделу Quick start в README установи
+   сервер, выполни setup --home с моей папкой и запусти doctor.
+   Если версия отличается от 0.26.0 или nativePlatform не равен true,
+   остановись и объясни причину.
+2. Добавь stdio-сервер pob2 в формате настроек этого клиента.
+   Укажи полный путь к pob2-mcp.exe и три аргумента — serve, --home
+   и путь к моей папке PoB2. Сохрани остальные настройки.
+   Не запускай install-live, не включай Live, Trade и запись.
+3. Объясни, как переподключиться. Если инструменты уже доступны,
+   вызови сначала pob_status, затем pob_builds. Покажи версию,
+   права доступа и количество найденных билдов.
+```
+
+После переподключения отправьте в чат ещё один запрос.
+
+> Вызови `pob_status`, затем `pob_builds`. Покажи мои сохранённые билды. Ничего не меняй.
+
+При такой настройке `liveEnabled`, `tradeEnabled` и `writable` должны быть `false`. Если список пуст, проверьте, что XML-файлы лежат прямо в `Builds`.
+
+**По желанию — [открытый билд и поиск предметов](#trade-search-through-pob).** Сначала закройте PoB2. Этот шаг изменит `Modules/Main.lua` и сохранит резервную копию.
+
+> Включи Live и Trade для той же папки PoB2 по инструкции в README. Оставь запись в билды выключенной. Подскажи, как заново запустить PoB2, войти в аккаунт в самом PoB2, открыть импортированный билд и переподключить MCP. Проверь через `pob_status`, что `live.trade` равен `ready`. Поиск не запускай.
+
 ## Quick start
 
 Install from this repository with [uv](https://docs.astral.sh/uv/). Substitute the actual PoB2 folder on your machine.
