@@ -14,7 +14,9 @@ from .runtime import VERSION, Runtime
 def discover():
     # Only setup may suggest a location. Never execute a DLL from the client's working directory.
     roots = [Path.home() / "Downloads", Path.home() / "Documents"]
-    roots.extend(Path(os.environ[k]) for k in ("ProgramFiles", "LOCALAPPDATA") if k in os.environ)
+    roots.extend(
+        Path(os.environ[k]) for k in ("ProgramFiles", "LOCALAPPDATA", "APPDATA") if k in os.environ
+    )
     return [
         p.resolve()
         for r in roots
@@ -32,11 +34,29 @@ def main():
         choices=("serve", "setup", "doctor", "install-live", "remove-live"),
         default="serve",
     )
-    parser.add_argument("--home", type=Path, help="Trusted portable PoB2 installation directory")
+    parser.add_argument("--home", type=Path, help="Trusted PoB2 installation directory")
+    parser.add_argument(
+        "--builds", type=Path, help="Explicit XML directory, including redirected Documents"
+    )
+    parser.add_argument("--character", action="store_true", help="Allow local character cache access")
+    parser.add_argument(
+        "--check-updates", action="store_true", help="Offer manual GitHub version checks"
+    )
     parser.add_argument("--live", action="store_true", help="Allow an already installed local bridge")
+    parser.add_argument(
+        "--auto-restore",
+        action="store_true",
+        help="Restore a previously installed Live bridge after verified PoB updates",
+    )
     parser.add_argument("--trade", action="store_true", help="Opt into PoB-native item searches")
+    parser.add_argument("--profiles", action="store_true", help="Analyze and compare combat profiles")
+    parser.add_argument("--profile-copies", action="store_true", help="Allow new profile XML copies")
     parser.add_argument("--allow-write", action="store_true", help="Register editing and saving tools")
     args = parser.parse_args()
+    if args.profile_copies and not args.profiles:
+        parser.error("--profile-copies requires --profiles.")
+    if args.auto_restore and (args.command != "serve" or not args.live):
+        parser.error("--auto-restore requires serve --live.")
     settings = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "pob2-mcp" / "home.txt"
     try:
         home = args.home or os.environ.get("POB2_HOME")
@@ -45,7 +65,7 @@ def main():
             for idx, candidate in enumerate(options, 1):
                 print(f"{idx}. {candidate}")
             if not sys.stdin.isatty():
-                parser.error("Pass --home with a trusted portable installation.")
+                parser.error("Pass --home with a trusted installation.")
             answer = input("Trusted installation path or number: ").strip().strip('"')
             home = (
                 options[int(answer) - 1]
@@ -56,20 +76,34 @@ def main():
             home = settings.read_text(encoding="utf-8").strip()
         if not home:
             parser.error("Run setup --home PATH or configure POB2_HOME.")
-        runtime = Runtime(home)
+        runtime = Runtime(home, args.builds)
         if not all(
-            (runtime.home / p).exists()
-            for p in ("Modules/Main.lua", "lua51.dll", "Launch.lua", "Builds")
+            (runtime.home / p).exists() for p in ("Modules/Main.lua", "lua51.dll", "Launch.lua")
         ):
-            parser.error("Expected a portable Windows PoB2 installation with a Builds directory.")
+            parser.error("Expected a Windows PoB2 installation.")
+        if args.command in ("serve", "setup") and not runtime.builds.is_dir():
+            parser.error(
+                "Missing build directory. Use --builds with the folder containing your XML files."
+            )
         if args.command == "serve":
             from .server import create
 
             if args.trade and not args.live:
                 parser.error("--trade requires --live when serving.")
-            create(runtime, writable=args.allow_write, live=args.live, trade=args.trade).run(
-                transport="stdio"
-            )
+            if args.auto_restore:
+                from .restore import Recovery
+
+                Recovery(runtime, args.trade).start()
+            create(
+                runtime,
+                writable=args.allow_write,
+                live=args.live,
+                trade=args.trade,
+                character=args.character,
+                updates=args.check_updates,
+                profiles=args.profiles,
+                profile_copies=args.profile_copies,
+            ).run(transport="stdio")
             return
         if args.command == "setup":
             atomic(settings, str(runtime.home).encode())
@@ -79,7 +113,13 @@ def main():
                         "mcpServers": {
                             "pob2": {
                                 "command": "pob2-mcp",
-                                "args": ["serve", "--home", str(runtime.home)],
+                                "args": [
+                                    "serve",
+                                    "--home",
+                                    str(runtime.home),
+                                    "--builds",
+                                    str(runtime.builds),
+                                ],
                             }
                         }
                     },
@@ -94,6 +134,8 @@ def main():
                 json.dumps(
                     {
                         "version": runtime.version,
+                        "builds": str(runtime.builds),
+                        "buildsAvailable": runtime.builds.is_dir(),
                         "testedVersion": VERSION,
                         "bridge": runtime.state(),
                         "nativePlatform": os.name == "nt" and sys.maxsize > 2**32,

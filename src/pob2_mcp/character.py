@@ -1,0 +1,127 @@
+"""Import one local PoB2 character into an isolated worker, never into the live editor."""
+
+import hashlib
+import json
+
+from .files import sha, verify
+from .rewards import quest_rewards
+
+SLOTS = {
+    "Weapon": "Weapon 1",
+    "Offhand": "Weapon 2",
+    "Helm": "Helmet",
+    "BodyArmour": "Body Armour",
+    "Belt": "Belt",
+    "Boots": "Boots",
+    "Gloves": "Gloves",
+    "Amulet": "Amulet",
+    "Ring": "Ring 1",
+    "Ring2": "Ring 2",
+    "Ring3": "Ring 3",
+}
+
+
+def read_cache(runtime, expected=None):
+    path = runtime.home / "poe_api_response.json"
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 16 * 1024 * 1024:
+        raise ValueError("Expected a regular PoB character cache under 16 MiB.")
+    raw = path.read_bytes()
+    digest = sha(raw)
+    if expected is not None and digest != expected:
+        raise ValueError("Character cache changed. Inspect it again.")
+    doc = json.loads(raw)
+    ch = doc.get("character") if isinstance(doc, dict) else None
+    if (
+        not isinstance(ch, dict)
+        or ch.get("realm") != "poe2"
+        or not isinstance(ch.get("name"), str)
+        or not isinstance(ch.get("equipment"), list)
+        or not all(isinstance(item, dict) for item in ch["equipment"])
+        or not isinstance(ch.get("skills"), list)
+        or not isinstance(ch.get("passives"), dict)
+        or not all(
+            ch.get(key)
+            for key in ("name", "level", "class", "league", "equipment", "skills", "passives")
+        )
+    ):
+        raise ValueError("Expected one complete PoE2 character, not a character list.")
+    return ch, digest, path.stat().st_mtime
+
+
+def check_equipment(character, equipment):
+    for item in character["equipment"]:
+        slot = SLOTS.get(item.get("inventoryId"))
+        if slot:
+            base = item.get("baseType") or item.get("typeLine")
+            title = item.get("name")
+            names = {v for v in (title, base, f"{title}, {base}") if v}
+            if equipment.get(slot, {}).get("name") not in names:
+                raise ValueError(f"Missing or mismatched {slot} after import.")
+
+
+def inspect_character(runtime, expected=None, *, skill=None, group=None, changes=None, export=False):
+    if changes and not expected:
+        raise ValueError("Pass the inspected character SHA-256 before simulating changes.")
+    ch, digest, modified = read_cache(runtime, expected)
+    rewards = quest_rewards(ch["passives"])
+    data = runtime.worker(
+        {
+            "name": "Character",
+            "character": ch,
+            "rewards": rewards["mapped"],
+            "skill": skill,
+            "group": group,
+            "export": True,
+        }
+    )
+    if "error" in data:
+        raise ValueError(data["error"])
+    if data["hero"]["level"] != ch["level"] or data["hero"].get("lastLeague") != ch["league"]:
+        raise ValueError("Character level or league changed during import.")
+    check_equipment(ch, data["equipment"])
+    xml = data.pop("xml")
+    verify(xml.encode())
+    if changes:
+        data = runtime.worker({"name": "Character", "xml": xml, "changes": changes})
+        if "error" in data:
+            raise ValueError(data["error"])
+    read_cache(runtime, digest)
+    if export:
+        return {"name": "Character", "xml": xml}
+    return dict(
+        data,
+        source="character",
+        sha256=digest,
+        modified=modified,
+        simulated=bool(changes),
+        questRewards=rewards,
+    )
+
+
+def compare_equipment(character, saved):
+    """Compare item text by equipped slot, ignoring platform line endings."""
+
+    def lines(data, slot):
+        return data["equipment"].get(slot, {}).get("text", "").strip().splitlines()
+
+    slots = set(character["equipment"]) | set(saved["equipment"])
+    return {
+        "savedSha256": saved["sha256"],
+        "savedLevel": saved["hero"]["level"],
+        "savedLeague": saved["hero"].get("lastLeague"),
+        "differentItemText": sorted(key for key in slots if lines(character, key) != lines(saved, key)),
+    }
+
+
+def match_live_character(runtime, expected, hero):
+    ch, _, _ = read_cache(runtime, expected)
+    if hero["lastLeague"] != ch["league"]:
+        raise ValueError("Character and live league differ.")
+    # Keep character names out of the bridge, the plan and the tool response.
+    runtime.live(
+        {
+            "mode": "character_match",
+            "token": hero["token"],
+            "hash": hashlib.sha1(ch["name"].encode()).hexdigest(),
+        }
+    )

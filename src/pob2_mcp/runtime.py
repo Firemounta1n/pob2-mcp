@@ -20,6 +20,16 @@ ORIGINALS = {
     "7ee33ef0aa97aedf5a953641ce29622abefe94f9329a4392c8b8d2e61cabe5e5",
 }
 PREVIOUS = {
+    # Character refresh bridge before configurable fetch pages.
+    "df0de948534e0bfc8876153e5d795e99de9582c1679009be50cbd033b08d1968",
+    "7cfc4b5d55ce3d2f70a257799c53f5f07acf012d7979467a345444ba9fd16863",
+    "f456714479b82155b4290a34e77193e89ebf36a90f85e8ba6c250c7d69913371",
+    "2a37ad24025903b5e70572a6673e001c6c1349c21421c16a3b7b87c9035cb615",
+    # 0.2.1, with and without Trade, for both stock line endings.
+    "be95ae8addebe53f994a5c7ae1f263ccca2e286919ff082d1fba74f754a6f27f",
+    "f319694d5f05ab02cde04136f694820745ec274a3be501b5354d1b922c9a807b",
+    "e388fec6f892e7739126b738d70995907245ec8531b5b5ff56cb5b0dc0608870",
+    "8a2cc07a875f40db4e26e2ee7df099d6ba19e6cddcc69f76093180b7935840ed",
     "d8670f370195b0db212656cd076dc4b907c2361b370354dcf4bfe53cd1db61e8",
     # 0.2.0 without / with Trader, for both stock line endings.
     "8e92a8a28754e13904163e1f9e522a7b5dc6f1d5611e428795f02fb9cd3308e9",
@@ -44,13 +54,20 @@ def patch(source, trade=False):
 
 
 class Runtime:
-    def __init__(self, home):
+    def __init__(self, home, builds=None):
         self.home = Path(home).resolve()
-        self.builds = self.home / "Builds"
+        if builds is None and (self.home / "installed.cfg").is_file():
+            builds = Path.home() / "Documents" / "Path of Building (PoE2)" / "Builds"
+        self.builds = Path(builds).absolute() if builds is not None else self.home / "Builds"
+        if self.builds.is_symlink() or self.builds.is_junction():
+            raise ValueError("Linked build directories are unsupported.")
         self.main = self.home / "Modules/Main.lua"
         self.root = self.home / "PobMcp"
         self.bridge = self.root / "bridge"
         self.backup = self.root / "Main.original.lua"
+        self.receipt = self.root / "installed-mode"
+        self.recovery = None
+        self.compatible_version = None
         self.version = ET.parse(self.home / "manifest.xml").find("Version").attrib["number"]
 
     def state(self):
@@ -68,8 +85,8 @@ class Runtime:
                     return "installed-trade"
         return "modified"
 
-    def install(self, remove=False, trade=False):
-        for p in (self.main, self.main.parent, self.root, self.bridge, self.backup):
+    def install(self, remove=False, trade=False, *, before_write=None):
+        for p in (self.main, self.main.parent, self.root, self.bridge, self.backup, self.receipt):
             if p.is_symlink() or p.is_junction():
                 raise ValueError("Linked installation files are unsupported.")
         current = self.main.read_bytes()
@@ -77,6 +94,7 @@ class Runtime:
         if state == "modified":
             raise ValueError("Main.lua differs from both stock and our patch. No changes made.")
         if remove:
+            self.receipt.unlink(missing_ok=True)
             if state == "original":
                 return state
             new = self.backup.read_bytes()
@@ -84,6 +102,8 @@ class Runtime:
                 raise ValueError("Cannot verify the original.")
         else:
             if state == ("installed-trade" if trade else "installed"):
+                if not before_write:
+                    atomic(self.receipt, state.encode("ascii"))
                 return state
             stock = current if state == "original" else self.backup.read_bytes()
             new = patch(stock, trade)
@@ -93,18 +113,26 @@ class Runtime:
             if self.backup.read_bytes() != stock:
                 raise ValueError("Existing backup differs from stock Main.lua.")
             self.bridge.mkdir(parents=True, exist_ok=True)
+        if before_write:
+            before_write()
         if self.main.read_bytes() != current:
             raise ValueError("Main.lua changed during setup.")
         atomic(self.main, new)
         if self.main.read_bytes() != new:
             raise RuntimeError("Could not verify the installed file.")
-        return self.state()
+        installed = self.state()
+        if not remove and not before_write:
+            atomic(self.receipt, installed.encode("ascii"))
+        return installed
+
+    def supported(self):
+        if self.recovery is not None and self.recovery["state"] != "not_installed":
+            return self.compatible_version == self.version
+        return self.version == VERSION
 
     def worker(self, payload):
-        if self.version != VERSION or os.name != "nt" or sys.maxsize < 2**32:
-            raise RuntimeError(
-                f"Native calculations require 64-bit Windows and portable PoB2 {VERSION}."
-            )
+        if not self.supported() or os.name != "nt" or sys.maxsize < 2**32:
+            raise RuntimeError(f"Native calculations require 64-bit Windows and PoB2 {VERSION}.")
         try:
             proc = subprocess.run(
                 [sys.executable, "-I", "-X", "utf8", str(PACKAGE / "worker.py")],
@@ -133,7 +161,7 @@ class Runtime:
         return dict(result, source="saved", sha256=digest)
 
     def live(self, command=None, timeout=None):
-        if self.version != VERSION or self.state() not in ("installed", "installed-trade"):
+        if not self.supported() or self.state() not in ("installed", "installed-trade"):
             raise ValueError("Live bridge unavailable. Check pob_status and restart PoB after setup.")
         import msvcrt
 

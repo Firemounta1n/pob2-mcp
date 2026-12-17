@@ -1,16 +1,17 @@
 """Generate and score locally. Only an explicit start can enqueue a native Trader request."""
 
-import base64
-import gzip
 import itertools
 import json
 import math
 import re
 import time
+from collections import Counter
 from decimal import Decimal
-from urllib.parse import quote
 
+from .character import inspect_character, match_live_character
+from .checks import EXTRA_STATS, Rules, violations
 from .files import atomic, sha
+from .trade_links import TradeLocale, offer_urls, trade_urls
 
 METRICS = (
     "Life",
@@ -35,6 +36,7 @@ METRICS = (
     "ReqDex",
     "ReqInt",
     "SpiritUnreserved",
+    "Spirit",
     "ManaUnreserved",
     "ManaPerSecondCost",
     "CombinedDPS",
@@ -53,26 +55,8 @@ def encode(data):
 
 
 def trade_link(league, item, selector):
-    """Match the cached offer on the trade site without a new request or seller data."""
-    if not league or league in {".", ".."} or re.search(r"[/\\\x00-\x1f]", league):
-        raise ValueError("Invalid trade league.")
-    # Prices change after collection. For distinctive items match stable properties
-    # only. Keep the original buyout as a tie-breaker for sparse stat matches.
-    filters = {}
-    if level := selector.get("itemLevel"):
-        filters["type_filters"] = {"filters": {"ilvl": {"min": level, "max": level}}}
-    if len(selector["filters"]) < 3:
-        price = {"option": item["currency"], "min": item["price"], "max": item["price"]}
-        filters["trade_filters"] = {"filters": {"price": price}}
-    query = {
-        "status": {"option": "securable"},
-        "filters": filters,
-        "stats": [{"type": "and", "filters": selector["filters"]}],
-    }
-    if selector.get("base"):
-        query["type"] = selector["base"]
-    block = base64.urlsafe_b64encode(gzip.compress(encode(query), mtime=0)).decode("ascii")
-    return f"https://www.pathofexile.com/trade2/search/poe2/{quote(league, safe='')}/{block}"
+    """The original single-URL API always returns the English link."""
+    return offer_urls(league, item, selector)["tradeUrl"]
 
 
 def compact(stats, metrics=METRICS):
@@ -102,8 +86,9 @@ def batch_options(groups, budget, pair=None):
 
 
 class Market:
-    def __init__(self, runtime, store=None):
+    def __init__(self, runtime, store=None, *, allow_character=False):
         self.runtime = runtime
+        self.allow_character = allow_character
         self.store = store or runtime.root / "market"
 
     def snapshot(self):
@@ -128,8 +113,38 @@ class Market:
             raise ValueError(result["error"])
         return result
 
-    def prepare(self, snapshot, jobs, currency, budget, *, skill=None, no_banner=False, context=None):
+    def source(self, hero, character_sha256=None):
+        if not character_sha256:
+            return self.export(hero)
+        if not self.allow_character:
+            raise ValueError("Character cache access requires --character.")
+        match_live_character(self.runtime, character_sha256, hero)
+        return inspect_character(self.runtime, character_sha256, export=True)
+
+    def prepare(
+        self,
+        snapshot,
+        jobs,
+        currency,
+        budget,
+        *,
+        skill=None,
+        group=None,
+        no_banner=False,
+        context=None,
+        character_sha256=None,
+        rules=None,
+        filters=None,
+        pages=2,
+        profile=None,
+        overrides=None,
+        link_locale: TradeLocale | None = None,
+    ):
         h = snapshot["hero"]
+        if type(pages) is not int or not 1 <= pages <= 10:
+            raise ValueError("Choose 1 to 10 pages per slot.")
+        if pages != 2 and h.get("maxTradePages", 0) < pages:
+            raise ValueError("Update the trade bridge and restart PoB for configurable pages.")
         if not 1 <= len(jobs) <= 11 or len({j["slot"] for j in jobs}) != len(jobs):
             raise ValueError("Specify 1 to 11 unique equipped slots.")
         if currency not in CURRENCIES or not math.isfinite(budget) or budget <= 0:
@@ -145,9 +160,31 @@ class Market:
                 )
             ):
                 raise ValueError("Use one to eight positive stat weights.")
-        source = self.export(h)
-        params = {"skill": skill, "noBanner": no_banner}
-        result = self.evaluate(source, jobs=jobs, limit=budget, currency=CURRENCIES[currency], **params)
+        if character_sha256 and not (skill or group):
+            raise ValueError("Choose a skill or group from pob_character.")
+        source = self.source(h, character_sha256)
+        params = {"skill": skill, "group": group, "noBanner": no_banner}
+        if profile:
+            params.update(profile=profile, overrides=overrides)
+        if filters is None:
+            result = self.evaluate(
+                source, jobs=jobs, limit=budget, currency=CURRENCIES[currency], **params
+            )
+        else:
+            result = self.evaluate(source, slots=list(filters), **params)
+            for job in jobs:
+                for w in job["weights"]:
+                    value = result["base"].get(w["stat"])
+                    if type(value) not in (int, float) or value <= 0:
+                        raise ValueError("Each ranking metric needs a positive numeric baseline.")
+            result["queries"] = [
+                {
+                    "query": filters[job["slot"]].query(CURRENCIES[currency], budget),
+                    "weights": job["weights"],
+                    "tested": 0,
+                }
+                for job in jobs
+            ]
         summaries = {}
         payload = []
         for job, row in zip(jobs, result["queries"], strict=True):
@@ -165,17 +202,26 @@ class Market:
                 if len(row["weights"]) >= 31:
                     query["stats"][0]["filters"].pop()
                     row["weights"].pop()
-            body = encode({"query": query, "sort": {"statgroup.0": "desc"}}).decode()
-            payload.append({"slot": job["slot"], "body": body})
+            sort = {"price": "asc"} if filters is not None else {"statgroup.0": "desc"}
+            body = encode({"query": query, "sort": sort}).decode()
+            payload.append({"slot": job["slot"], "body": body, "custom": filters is not None})
             summaries[job.get("name", job["slot"])] = {
                 "slot": job["slot"],
+                **trade_urls(h["lastLeague"], query, link_locale),
                 "weights": row["weights"],
                 "required": job.get("required", []),
                 "tested": row["tested"],
                 "metric": job["weights"][0]["stat"],
                 "baseline": compact(result["base"], [w["stat"] for w in job["weights"]]),
             }
+            if filters is not None:
+                summaries[job["slot"]]["query"] = query
+        if any(len(j["body"].encode()) > 32000 for j in payload) or len(encode(payload)) > 125000:
+            raise ValueError("Queries exceed the bridge limit. Use fewer filters or slots.")
         plan = {
+            "character_sha256": character_sha256,
+            "pages": pages,
+            "rules": rules.model_dump() if rules is not None else None,
             "token": h["token"],
             "league": h["lastLeague"],
             "budget": budget,
@@ -186,13 +232,19 @@ class Market:
             "context": context or {},
             "created": time.time_ns(),
         }
+        if link_locale is not None:
+            plan["link_locale"] = link_locale.model_dump()
         raw = encode(plan)
         key = sha(raw)
         atomic(self.store / "plans" / (key + ".json"), raw)
         return {
             "plan_id": key,
             "submitted": False,
-            "source": "live",
+            "pages": pages,
+            "maxItemsPerSlot": pages * 10,
+            "source": "character" if character_sha256 else "live",
+            "character_sha256": character_sha256,
+            "baselineFlags": violations(result["base"], rules),
             "league": plan["league"],
             "budget": budget,
             "currency": currency,
@@ -212,7 +264,8 @@ class Market:
         directory = self.store / "runs" / run
         result = {
             "run_id": run,
-            "source": "live",
+            "source": "character" if plan.get("character_sha256") else "live",
+            "pages": plan.get("pages", 2),
             "state": "queued",
             "budget": plan["budget"],
             "currency": plan["currency"],
@@ -228,6 +281,12 @@ class Market:
             raise ValueError("Plan expired or build changed. Recompute the weights.")
         if hero["trade"] != "ready":
             raise ValueError("PoB Trader: " + hero["trade"])
+        if result["pages"] != 2 and hero.get("maxTradePages", 0) < result["pages"]:
+            raise ValueError("Restart PoB with the updated trade bridge.")
+        if plan.get("character_sha256"):
+            if not self.allow_character:
+                raise ValueError("Character cache access requires --character.")
+            match_live_character(self.runtime, plan["character_sha256"], hero)
         # One durable receipt BEFORE the call. A timeout is never a reason to resubmit.
         directory.mkdir(parents=True, exist_ok=False)
         atomic(directory / "plan.json", raw)
@@ -238,6 +297,7 @@ class Market:
                 "start",
                 id=run,
                 jobs=plan["jobs"],
+                pages=result["pages"],
                 currency=CURRENCIES[plan["currency"]],
                 league=plan["league"],
                 limit=plan["budget"],
@@ -296,34 +356,56 @@ class Market:
             raise ValueError("Incomplete simulation.")
         return base, results, data["hero"]
 
-    def review(self, run, *, pair=None, budget=None, top=5, wait=0, metric=None, full=False):
+    def review(
+        self,
+        run,
+        *,
+        pair=None,
+        budget=None,
+        top=5,
+        wait=0,
+        metric=None,
+        full=False,
+        rules=None,
+        profile=None,
+        overrides=None,
+        link_locale: TradeLocale | None = None,
+    ):
         plan, data, h = self.read(run, wait)
         if data["state"] != "complete":
             return {k: v for k, v in data.items() if k != "results"}
+        if link_locale is None and plan.get("link_locale") is not None:
+            link_locale = TradeLocale.model_validate(plan["link_locale"])
         limit = plan["budget"] if budget is None else budget
         if not 0 < limit <= plan["budget"]:
             raise ValueError("Review budget cannot exceed the search budget.")
-        source = self.export(h)
+        source = self.source(h, plan.get("character_sha256"))
+        if rules is None and plan.get("rules") is not None:
+            rules = Rules.model_validate(plan["rules"])
         groups = list(batch_options(data["results"], limit, pair))
         weights = {j["slot"]: j["weights"] for j in plan["inputs"]}
         stats = set(METRICS) | {w["stat"] for ws in weights.values() for w in ws}
-        base, trials, hero = self.trials(source, plan["params"], groups, sorted(stats))
+        if rules is not None:
+            stats.update(EXTRA_STATS)
+            stats.update(rules.minimums)
+        params = plan["params"]
+        if profile:
+            params = dict(params, profile=profile, overrides=overrides)
+        base, trials, hero = self.trials(source, params, groups, sorted(stats))
         rows = []
         links = {}
         for group, trial in zip(groups, trials, strict=True):
             values = trial.get("stats", {})
             diffs = {
-                k: round((v / base[k] - 1) * 100, 3) for k, v in values.items() if base.get(k, 0) > 0
+                k: round((v / base[k] - 1) * 100, 3)
+                for k, v in values.items()
+                if type(v) in (float, int) and base.get(k, 0) > 0
             }
             flags = [trial["error"]] if "error" in trial else []
             if trial.get("unparsed"):
                 flags.append("unparsed_mods")
-            for key in ("SpiritUnreserved", "ManaUnreserved"):
-                if values.get(key, 0) < 0:
-                    flags.append(key)
-            for key in ("Str", "Dex", "Int"):
-                if values.get(key, 0) < values.get("Req" + key, 0):
-                    flags.append(key)
+            if "error" not in trial:
+                flags.extend(violations(values, rules, base))
             ws = weights[group[0]["slot"]]
             score = sum(diffs.get(w["stat"], 0) * w["weightMult"] for w in ws) / sum(
                 w["weightMult"] for w in ws
@@ -337,8 +419,8 @@ class Market:
                     selector = trial["selectors"][index]
                     if selector.get("base"):
                         if key not in links:
-                            links[key] = trade_link(plan["league"], item, selector)
-                        offer.update(name=trial["names"][index], tradeUrl=links[key])
+                            links[key] = offer_urls(plan["league"], item, selector, link_locale)
+                        offer.update(name=trial["names"][index], **links[key])
                 offers.append(offer)
             rows.append(
                 {
@@ -356,16 +438,26 @@ class Market:
             )
         if self.snapshot()["hero"]["token"] != plan["token"]:
             raise ValueError("Live build changed during evaluation.")
+        if plan.get("character_sha256"):
+            match_live_character(self.runtime, plan["character_sha256"], h)
         result = {
             "run_id": run,
             "state": "complete",
-            "source": "live",
+            "source": "character" if plan.get("character_sha256") else "live",
+            "pages": plan.get("pages", 2),
+            "character_sha256": plan.get("character_sha256"),
+            "baselineFlags": violations(base, rules),
+            "excludedByReason": dict(Counter(flag for r in rows for flag in r["flags"])),
             "hero": hero,
             "base": base,
             "budget": limit,
             "currency": plan["currency"],
             "league": plan["league"],
             "tradeUrlKind": "filtered_search",
+            "searchUrls": {
+                job["slot"]: trade_urls(plan["league"], json.loads(job["body"])["query"], link_locale)
+                for job in plan["jobs"]
+            },
             "checked": len(rows),
             "received": sum(len(g["rows"]) for g in data["results"]),
         }

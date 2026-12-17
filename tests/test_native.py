@@ -11,10 +11,54 @@ from pathlib import Path
 
 from test_server import XML
 
+from pob2_mcp.character import inspect_character
+from pob2_mcp.checks import Rules
 from pob2_mcp.files import sha
+from pob2_mcp.filters import SlotFilter
 from pob2_mcp.market import Market
+from pob2_mcp.profiles import ProfileSource, evaluate
+from pob2_mcp.restore import CORE, TRADE, Recovery
 from pob2_mcp.runtime import PACKAGE, Runtime
+from pob2_mcp.trade_links import TradeLocale
 from pob2_mcp.worker import run
+
+
+def character():
+    return {
+        "name": "Fixture",
+        "level": 40,
+        "class": "Witch",
+        "league": "Test League",
+        "realm": "poe2",
+        "jewels": [],
+        "passives": {
+            "hashes": [],
+            "specialisations": {},
+            "skill_overrides": {},
+            "jewel_data": {},
+            "quest_stats": {},
+        },
+        "skills": [
+            {"typeLine": "Spark", "name": "", "properties": [], "socketedItems": [], "support": False}
+        ],
+        "equipment": [
+            {
+                "inventoryId": "Ring",
+                "id": "test-item",
+                "rarity": "Rare",
+                "ilvl": 35,
+                "name": "Test Band",
+                "typeLine": "Iron Ring",
+                "baseType": "Iron Ring",
+                "identified": True,
+                "explicitMods": ["+10 to maximum Life"],
+                "properties": [],
+                "frameType": 2,
+                "sockets": [],
+                "socketedItems": [],
+            }
+        ],
+    }
 
 
 def frames(real, temp, market=False):
@@ -79,24 +123,46 @@ if opts.market then
     end
     assert(polling)
     app.main.modes.BUILD.importTab.lastLeague="Test League"
+    app.main.modes.BUILD.importTab.lastCharacterHash=common.sha1("Fixture")
     app.main.api={authToken="fixture",ValidateAuth=function(_,callback) callback(true,false) end}
+    function app.main.api:DownloadCharacter(realm,name,callback)
+        assert(realm=="poe2" and name=="Fixture" and not coroutine.running())
+        local f=assert(io.open("./poe_api_response.json","rb"))
+        local raw=f:read("*a")
+        f:close()
+        callback(raw)
+    end
     local calls=0
     -- Keep PoB's request queue, rate limiter, search and item parser intact.
     function app:DownloadPage(url,cb,options)
         local response
         if options.body then
             local query=json.decode(options.body)
-            assert(query.sort["statgroup.0"]=="desc")
+            if query.sort.price then
+                assert(query.sort.price=="asc" and query.query.stats[1].type=="and")
+                assert(query.query.filters.trade_filters.filters.price.max==3)
+            else
+                assert(query.sort["statgroup.0"]=="desc")
+            end
             assert(#query.query.stats[1].filters>0)
             calls=calls+1
             assert(calls<=2)
-            response={id="fixture",result={tostring(calls)},total=1}
+            local ids={tostring(calls)}
+            if query.sort.price then
+                for i=2,101 do table.insert(ids,tostring(i)) end
+            end
+            response={id="fixture",result=ids,total=#ids}
         else
-            response={result={{id=tostring(calls),
+            response={result={}}
+            local ids=assert(url:match("/fetch/([^?]+)"))
+            for id in ids:gmatch("%d+") do
+                table.insert(response.result,{id=id,
                 item={name="Test Band",rarity="Rare",typeLine="Iron Ring",ilvl=35,
                       explicitMods={{description="+90 to maximum Life"}}},
                 listing={price={currency="divine",amount=1},
-                         account={name="DO_NOT_INCLUDE"},whisper="DO_NOT_INCLUDE"}}}}
+                         account={name="DO_NOT_INCLUDE"},whisper="DO_NOT_INCLUDE"}})
+            end
+            assert(#response.result<=10)
         end
         cb({header="HTTP/1.1 200 OK",body=json.encode(response)})
     end
@@ -164,6 +230,80 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(batch["rows"][0]["value"], batch["rows"][2]["value"])
         self.assertEqual((self.temp.builds / "Example.xml").read_bytes(), XML)
 
+    def test_mechanic_dependencies(self):
+        program = b"\n".join(
+            path.read_bytes()
+            for path in (
+                PACKAGE / "mechanics.lua",
+                PACKAGE / "profiles.lua",
+                Path(__file__).with_name("mechanics.lua"),
+            )
+        )
+        old = Path.cwd()
+        try:
+            os.chdir(self.real.home)
+            with os.add_dll_directory(str(self.real.home)):
+                self.assertEqual(run(program, b"{}"), b"ok")
+        finally:
+            os.chdir(old)
+
+    def test_profiles_round_trip(self):
+        initial = json.dumps({"character": character()}).encode()
+        cache = self.temp.home / "poe_api_response.json"
+        cache.write_bytes(initial)
+        build = ProfileSource(source="character", sha256=sha(initial), skill="Spark")
+        result = evaluate(
+            self.temp,
+            build,
+            "apply",
+            character=True,
+            new_name="Profiles",
+            rules=Rules(),
+            assumptions={"burst": {"conditionEnemyShocked": True}},
+        )
+        self.assertEqual(cache.read_bytes(), initial)
+        self.assertFalse(result["copy"]["overwritten"])
+        self.assertNotIn("xml", result)
+        plans = result["profiles"]
+        self.assertEqual(plans["mapping"]["enemyIsBoss"], "None")
+        self.assertEqual(plans["boss"]["enemyIsBoss"], "Pinnacle")
+        self.assertNotIn("conditionEnemyShocked", plans["boss"]["settings"])
+        self.assertTrue(plans["burst"]["settings"]["conditionEnemyShocked"])
+        self.assertGreater(
+            plans["burst"]["stats"]["CombinedDPS"], plans["boss"]["stats"]["CombinedDPS"]
+        )
+        saved = ProfileSource(source="saved", name="Profiles", group=result["hero"]["group"])
+        data = evaluate(self.temp, saved, "analyze")
+        self.assertEqual(data["hero"]["skill"], "Spark")
+        self.assertEqual(data["current"], result["current"])
+        self.assertTrue(
+            any(f["var"] == "conditionEnemyShocked" and f["adjustable"] for f in data["fields"])
+        )
+        self.assertFalse(any(f["var"].startswith("quest") for f in data["fields"]))
+        suggestions = evaluate(self.temp, saved, "suggest")
+        self.assertTrue(any(p["var"] == "conditionEnemyShocked" for p in suggestions["probes"]))
+        with self.assertRaisesRegex(ValueError, "invalid_profile_assumption"):
+            evaluate(self.temp, saved, "compare", assumptions={"mapping": {"questFake": True}})
+        with self.assertRaisesRegex(ValueError, "inactive_skill"):
+            evaluate(self.temp, ProfileSource(source="saved", name="Profiles", group=9999), "compare")
+
+    def test_profile_selection_and_minion_metrics(self):
+        fixture = character()
+        fixture["skills"][0]["typeLine"] = "Skeletal Warrior"
+        cache = self.temp.home / "poe_api_response.json"
+        cache.write_bytes(json.dumps({"character": fixture}).encode())
+        build = ProfileSource(
+            source="character", sha256=sha(cache.read_bytes()), skill="Skeletal Warrior"
+        )
+        result = evaluate(self.temp, build, "compare", character=True)
+        self.assertEqual(result["hero"]["gem"], build.skill)
+        self.assertIn("Minion.Life", result["profiles"]["baseline"]["stats"])
+        fixture["skills"] *= 2
+        cache.write_bytes(json.dumps({"character": fixture}).encode())
+        build.sha256 = sha(cache.read_bytes())
+        with self.assertRaisesRegex(ValueError, "ambiguous_skill"):
+            evaluate(self.temp, build, "analyze", character=True)
+
     def test_stock_line_endings(self):
         temp = self.temp
         temp.main.parent.mkdir()
@@ -174,6 +314,138 @@ class NativeTests(unittest.TestCase):
             self.assertEqual(temp.install(remove=True), "original")
             self.assertEqual(temp.main.read_bytes(), original)
             temp.backup.unlink()
+
+    def test_verified_recovery(self):
+        rt = self.temp
+        for name in CORE | TRADE:
+            target = rt.home / name
+            target.parent.mkdir(exist_ok=True)
+            target.write_bytes((self.real.home / name).read_bytes())
+        original = rt.main.read_bytes()
+        guard = Recovery(rt, True)
+        guard.check()
+        self.assertEqual(rt.recovery["state"], "not_installed")
+        rt.install(trade=True)
+        installed = rt.main.read_bytes()
+        guard.check()
+        self.assertEqual(rt.recovery["state"], "verified")
+        # A same-version integrity repair can also replace the extension.
+        rt.main.write_bytes(original)
+        guard.check()
+        self.assertEqual(rt.recovery["state"], "restored", rt.recovery)
+        self.assertEqual(rt.main.read_bytes(), installed)
+        rt.main.write_bytes(b"-- unrelated changes")
+        guard.check()
+        self.assertEqual(rt.recovery["state"], "blocked")
+        self.assertEqual(rt.main.read_bytes(), b"-- unrelated changes")
+        rt.main.write_bytes(original)
+        manifest = rt.home / "manifest.xml"
+        initial = manifest.read_bytes()
+        manifest.write_bytes(initial.replace(b'number="0.26.0"', b'number="0.26.1"'))
+        guard.check()
+        self.assertEqual(rt.version, "0.26.1")
+        self.assertEqual(rt.recovery["state"], "restored", rt.recovery)
+        self.assertEqual(rt.main.read_bytes(), installed)
+        self.assertEqual(rt.backup.read_bytes(), original)
+        rt.main.write_bytes(original)
+        mod = rt.home / "Classes/TradeQuery.lua"
+        mod.write_bytes(b"-- changed")
+        guard.check()
+        self.assertEqual(rt.recovery["state"], "blocked")
+        self.assertEqual(rt.main.read_bytes(), original)
+        mod.write_bytes((self.real.home / "Classes/TradeQuery.lua").read_bytes())
+        manifest.write_bytes(initial.replace(b'number="0.26.0"', b'number="0.27.0"'))
+        guard.check()
+        self.assertEqual(rt.recovery["state"], "blocked")
+        self.assertEqual(rt.main.read_bytes(), original)
+        manifest.write_bytes(initial)
+        rt.install(remove=True)
+        guard.check()
+        self.assertEqual(rt.recovery["state"], "not_installed")
+        self.assertEqual(rt.main.read_bytes(), original)
+
+    def test_quest_hashes_in_character_and_export(self):
+        fixture = character()
+        fixture["passives"].update(
+            hashes=[46213, 14354, 55625, 7855],
+            quest_stats=[],
+            skill_overrides={
+                "7855": {"id": "QuestFlagRewardPassiveTattoo3_2Used_", "name": "Test", "stats": []}
+            },
+        )
+        cache = self.temp.home / "poe_api_response.json"
+        initial = json.dumps({"character": fixture}).encode()
+        cache.write_bytes(initial)
+        current = inspect_character(self.temp, skill="Spark")
+        self.assertEqual(current["stats"]["Spirit"], 100)
+        self.assertEqual(current["questRewards"]["mapped"]["Ngamahu's Test"], 2)
+        source = inspect_character(self.temp, current["sha256"], export=True)
+        rebuilt = self.temp.worker(source)
+        self.assertEqual(rebuilt["stats"]["Spirit"], 100)
+        self.assertEqual(cache.read_bytes(), initial)
+
+    def test_character_and_custom_filters(self):
+        temp = self.temp
+        temp.main.parent.mkdir()
+        temp.main.write_bytes(self.real.main.read_bytes())
+        self.assertEqual(temp.install(trade=True), "installed-trade")
+        cache = temp.home / "poe_api_response.json"
+        fixture = character()
+        cache.write_bytes(json.dumps({"character": fixture}).encode())
+        imported = inspect_character(temp, skill="Spark")
+        self.assertEqual(imported["hero"]["skill"], "Spark")
+        self.assertEqual(imported["equipment"]["Ring 1"]["name"], "Test Band, Iron Ring")
+        with ThreadPoolExecutor(1) as pool:
+            task = pool.submit(frames, self.real, temp, True)
+            try:
+                api = Market(temp, allow_character=True)
+                base = temp.live(timeout=12)
+                cmd = {"mode": "character_refresh", "token": base["hero"]["token"]}
+                cache.write_bytes(json.dumps({"character": dict(fixture, name="Another")}).encode())
+                with self.assertRaisesRegex(ValueError, "wrong_character"):
+                    temp.live(cmd)
+                cache.write_bytes(json.dumps({"character": fixture}).encode())
+                refreshed = temp.live(cmd)
+                self.assertEqual(refreshed["state"], "complete")
+                self.assertEqual(temp.live()["hero"]["characterRefresh"], refreshed)
+                jobs = [{"slot": "Ring 1", "weights": [{"stat": "Life", "weightMult": 1}]}]
+                filters = {
+                    "Ring 1": SlotFilter(
+                        category="accessory.ring", stats={"explicit.stat_1": {"min": 10}}
+                    )
+                }
+                plan = api.prepare(
+                    base,
+                    jobs,
+                    "div",
+                    3,
+                    filters=filters,
+                    pages=10,
+                    group=1,
+                    profile="mapping",
+                    character_sha256=imported["sha256"],
+                    rules=Rules(),
+                )
+                self.assertEqual(plan["source"], "character")
+                self.assertEqual(plan["maxItemsPerSlot"], 100)
+                self.assertFalse(plan["submitted"])
+                self.assertNotIn("Fixture", str(plan))
+                cache.write_bytes(cache.read_bytes() + b" ")
+                with self.assertRaisesRegex(ValueError, "cache changed"):
+                    api.start(plan["plan_id"])
+                cache.write_bytes(json.dumps({"character": fixture}).encode())
+                run = api.start(plan["plan_id"])
+                result = api.review(run["run_id"], wait=25)
+                self.assertEqual(result["source"], "character")
+                self.assertEqual(result["hero"]["profile"]["settings"]["enemyIsBoss"], "None")
+                self.assertEqual(result["checked"], 100)
+                self.assertIn("MissingColdResist", result["excludedByReason"])
+                self.assertFalse(result["bestSingles"])
+                self.assertEqual(temp.live()["equipment"], base["equipment"])
+                self.assertEqual(temp.live()["hero"]["revision"], base["hero"]["revision"])
+            finally:
+                (temp.bridge / "stop").touch()
+                self.assertEqual(task.result(), b"true")
 
     def test_trader_without_popup(self):
         temp = self.temp
@@ -195,9 +467,15 @@ class NativeTests(unittest.TestCase):
                     {"slot": s, "weights": [{"stat": "Life", "weightMult": 1}], "required": []}
                     for s in ("Ring 1", "Ring 2")
                 ]
-                plan = api.prepare(base, jobs, "div", 3)
+                locale = TradeLocale(language="fr", bases={"Iron Ring": "Bague en fer"})
+                plan = api.prepare(base, jobs, "div", 3, link_locale=locale)
+                self.assertEqual(plan["pages"], 2)
+                for invalid in [0, 11, True, 1.5]:
+                    with self.assertRaisesRegex(ValueError, "pages"):
+                        api.prepare(base, jobs, "div", 3, pages=invalid)
                 self.assertFalse(plan["submitted"])
                 self.assertTrue(plan["queries"]["Ring 1"]["weights"])
+                self.assertIn("tradeUrl", plan["queries"]["Ring 1"])
                 sent = api.start(plan["plan_id"])
                 self.assertTrue(sent.get("submitted"), sent)
                 self.assertTrue(api.start(plan["plan_id"])["repeated"])
@@ -205,16 +483,27 @@ class NativeTests(unittest.TestCase):
                 self.assertEqual(result["state"], "complete", result)
                 self.assertEqual(result["checked"], 3)
                 self.assertEqual(result["tradeUrlKind"], "filtered_search")
+                self.assertEqual(
+                    result["searchUrls"]["Ring 1"]["tradeUrl"], plan["queries"]["Ring 1"]["tradeUrl"]
+                )
                 offers = result["bestPairs"][0]["offers"]
                 self.assertEqual(len(offers), 2)
                 for offer in offers:
+                    localized = offer["localizedTradeUrl"]
+                    self.assertTrue(localized.startswith("https://fr.pathofexile.com/trade2/"))
+                    encoded = localized.rsplit("/", 1)[1]
+                    local = json.loads(gzip.decompress(base64.urlsafe_b64decode(encoded + "===")))
                     prefix, payload = offer["tradeUrl"].rsplit("/", 1)
                     self.assertEqual(
                         prefix, "https://www.pathofexile.com/trade2/search/poe2/Test%20League"
                     )
-                    body = gzip.decompress(base64.urlsafe_b64decode(payload))
+                    self.assertNotIn("=", payload)
+                    body = gzip.decompress(
+                        base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
+                    )
                     self.assertNotIn(b"DO_NOT_INCLUDE", body)
                     query = json.loads(body)
+                    self.assertEqual(local, dict(query, type="Bague en fer"))
                     self.assertEqual(query["type"], "Iron Ring")
                     self.assertEqual(
                         query["filters"]["type_filters"]["filters"]["ilvl"], {"min": 35, "max": 35}
@@ -228,7 +517,15 @@ class NativeTests(unittest.TestCase):
                     result["bestSingles"][0]["offers"][0]["tradeUrl"], offers[0]["tradeUrl"]
                 )
                 self.assertEqual(temp.live()["hero"]["trade"], "ready")
-                cheaper = api.review(sent["run_id"], pair=["Ring 1", "Ring 2"], budget=1)
+                cheaper = api.review(
+                    sent["run_id"],
+                    pair=["Ring 1", "Ring 2"],
+                    budget=1,
+                    link_locale=TradeLocale(language="en"),
+                )
+                reviewed = cheaper["bestSingles"][0]["offers"][0]
+                self.assertNotIn("localizedTradeUrl", reviewed)
+                self.assertEqual(reviewed["tradeUrl"], offers[0]["tradeUrl"])
                 self.assertEqual(cheaper["checked"], 2)
                 self.assertEqual(cheaper["bestPairs"], [])
                 self.assertGreater(result["bestPairs"][0]["changes"]["Life"], 0)
