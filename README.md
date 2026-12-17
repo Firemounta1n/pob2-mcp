@@ -113,7 +113,7 @@ These scenarios model two assumptions. Check whether the character can inflict s
 
 With `--profiles`, use the same `build` object across these tools. Choose a saved name, a character digest and skill with `--character`, or a fresh editor token with `--live --trade`. Live inspection uses the bridge's local export without sending a trade request. The active group is the default for saved and live builds. Select another enabled group by its one-based number or unambiguous skill name.
 
-1. `pob_config_analyze` reports visible PoB options, the selected skill, groups, effective conditions and modifier thresholds. A dependent passive or gem shows what benefits from a condition. It does not establish uptime.
+1. `pob_config_analyze` reports visible PoB options, the selected skill, groups, effective conditions and modifier thresholds. Inspect `mechanics.skills` for `produces`, `requires`, `consumes`, `blocked` and weapon set availability. The selected action has `selected:true`. A dependent passive or gem shows what benefits from a condition. It does not establish uptime.
 2. `pob_config_suggest` measures independent changes against baseline, including supported counter limits and breakpoints. Only probes with a measurable change in the tracked stats are listed. Never add their deltas together.
 3. `pob_config_compare` evaluates all four scenarios with optional per-profile assumptions and build rules. For example, when the indicated switch is adjustable, try this request.
 
@@ -130,11 +130,19 @@ With `--profiles`, use the same `build` object across these tools. Choose a save
 | Profile | Assumptions |
 | --- | --- |
 | `baseline` | Original target with managed temporary overrides cleared. Native effects, manual quest choices and custom modifiers remain in force. |
-| `mapping` | Normal target and a recent kill when PoB exposes that condition. |
-| `boss` | Pinnacle target without forcing recent kills. |
-| `burst` | Same target as boss, with at most one supported counter at its PoB limit. Prefers a gain flag over a skill stack. Ties leave the counter unset. |
+| `mapping` | Normal target, a recent kill when available, a single setup for charges and applicable counter or projectile breakpoints. |
+| `boss` | Pinnacle target with the minimum supported charge count for one use and applicable resource thresholds. No forced kills. |
+| `burst` | Pinnacle target with one charge setup capped by PoB, conditional peak counters and compatible short effects. |
 
-Review `current`, `settings`, `reasons`, enemy level and any remaining manual inputs. Different targets change the calculation. A peak scenario cannot predict a rotation. Some builds will have identical scenarios. Overrides accept only visible `adjustable` switches and integer counts within the returned `maximum`. Quest choices, custom text and unknown limits cannot be set this way.
+#### Reading mechanic dependencies
+
+The worker reads active skill types, selected stat sets, applicable supports, modifier thresholds and calculated outputs. It inspects neutral inputs for each target so a checked box cannot supply its own evidence. The resolver follows supported conversions backwards from the selected skill. A producer must be available on the selected weapon set. When an earlier action spends a debuff to produce a resource, the debuff stays off for the next action. A hit from the selected skill cannot fund its own upfront cost.
+
+Read each profile's `setup` in order within a resource, then review `settings`, `reasons`, `warnings` and `unmet`. A missing removable charge makes the calculation a reference only, even when PoB displays damage. Check the target level and pre-existing custom inputs. These are conditional snapshots before a use. They do not predict charge regeneration, weapon swaps, exact timing, target susceptibility or sustained DPS. Some builds will have identical scenarios.
+
+The resolver recognizes structured charge grants, selected hit conversions, resource breakpoints, typed producers and consumers, certain repeated-hit conditions, triggers, compatible warcries and bounded counters. It leaves unsupported dependencies for review. A chance to shock cannot determine shock magnitude. Effects on another weapon set require a separate assumption. Player, minion and proxy effects are kept separate.
+
+Overrides accept visible `adjustable` switches and bounded integer counts. For a charge count, use the field reported by `mechanics.charges[resource].override` within its limits. A positive count enables its parent switch. Explicit charge inputs assume an independent source. Quest choices, custom text and unknown limits cannot be set this way.
 
 With profiles enabled, both trade planners accept a `profile` plus optional flat `overrides` for that profile. A review without a profile keeps the plan settings. To re-evaluate the same cached listings under different conditions, call `pob_trade_review` with the run ID and the new profile and overrides. This does not submit another search or change the original query.
 

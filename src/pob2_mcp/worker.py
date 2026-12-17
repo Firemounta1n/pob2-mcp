@@ -44,7 +44,15 @@ if __name__ == "__main__":
     else:
         code = b"\n".join(
             (root / (part + ".lua")).read_bytes()
-            for part in ("boot", "snapshot", "control", "profiles", "market_eval", "offline")
+            for part in (
+                "boot",
+                "snapshot",
+                "control",
+                "mechanics",
+                "profiles",
+                "market_eval",
+                "offline",
+            )
         )
     with os.add_dll_directory(str(Path.cwd())):
         sys.stdout.buffer.write(run(code, json.dumps(request, ensure_ascii=False).encode()))

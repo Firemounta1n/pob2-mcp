@@ -37,6 +37,9 @@ STATS = (
     "FrenzyCharges",
     "PowerCharges",
     "EnduranceCharges",
+    "RemovableFrenzyCharges",
+    "RemovablePowerCharges",
+    "RemovableEnduranceCharges",
 )
 
 
@@ -142,10 +145,18 @@ def evaluate(
         if build.sha256:
             data["sha256"] = build.sha256
     data["currentFlags"] = violations(data["current"], rules)
+    graph = data["mechanics"]
+    for key in ("conditions", "counters", "charges"):
+        graph[key] = graph[key] or {}
+    for action in graph["skills"]:
+        for key in ("consumes", "requires", "blocked"):
+            action[key] = action[key] or {}
     for plan in data.get("profiles", {}).values():
-        for key in ("settings", "reasons"):
+        for key in ("settings", "reasons", "setup", "requirements"):
             plan[key] = plan[key] or {}
         plan["flags"] = violations(plan["stats"], rules, data["current"])
+        if plan.get("unmet"):
+            plan["flags"].append(plan["unmet"])
     if mode == "apply":
         xml = data.pop("xml")
         verify_copy(runtime, xml, data, metrics)
@@ -165,8 +176,8 @@ def register_profiles(server, runtime, read, local, *, character, live_export, c
 
     @server.tool(annotations=read)
     async def pob_config_analyze(build: ProfileSource) -> dict[str, Any]:
-        """Inspect the selected skill, visible config fields, PoB conditions and modifier thresholds.
-        Dependents benefit from a condition. They do not prove it can be sustained.
+        """Inspect the skill, visible fields, conditions, thresholds and mechanic dependencies.
+        Check mechanics.skills for producers, costs and weapon sets. A dependent is not a provider.
         """
         return await run(build, "analyze")
 
@@ -182,7 +193,7 @@ def register_profiles(server, runtime, read, local, *, character, live_export, c
         build: ProfileSource, assumptions: Assumptions | None = None, rules: Rules | None = None
     ) -> dict[str, Any]:
         """Compare current and four detached scenarios. Set explicit assumptions by profile
-        using only adjustable visible booleans or bounded integer counts from analyze.
+        using adjustable fields or bounded counts from mechanics.charges. Read setup, warnings and unmet.
         Check enemy presets before comparing DPS. Pass rules={} for resource and cap checks.
         """
         return await run(build, "compare", assumptions=assumptions, rules=rules)

@@ -229,6 +229,23 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(batch["rows"][0]["value"], batch["rows"][2]["value"])
         self.assertEqual((self.temp.builds / "Example.xml").read_bytes(), XML)
 
+    def test_mechanic_dependencies(self):
+        program = b"\n".join(
+            path.read_bytes()
+            for path in (
+                PACKAGE / "mechanics.lua",
+                PACKAGE / "profiles.lua",
+                Path(__file__).with_name("mechanics.lua"),
+            )
+        )
+        old = Path.cwd()
+        try:
+            os.chdir(self.real.home)
+            with os.add_dll_directory(str(self.real.home)):
+                self.assertEqual(run(program, b"{}"), b"ok")
+        finally:
+            os.chdir(old)
+
     def test_profiles_round_trip(self):
         initial = json.dumps({"character": character()}).encode()
         cache = self.temp.home / "poe_api_response.json"

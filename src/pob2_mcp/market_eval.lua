@@ -52,9 +52,12 @@ local function evaluateMarket(b, opts)
         local err=selectSkill(b,opts)
         if err then return {error=err} end
         local _,index=fields(b)
-        plan,err=profilePlan(index,opts.profile,opts.overrides)
+        local graph=inspectMechanics(b,index,opts.profile)
+        plan,err=profilePlan(index,graph,opts.profile,opts.overrides)
         if not plan then return {error=err} end
         configure(b,plan.settings)
+        plan.unmet=mechanics.check(plan,b.calcsTab.mainOutput)
+        if plan.unmet and opts.profile~="baseline" then return {error=plan.unmet} end
     elseif opts.skill or opts.group then
         local selected
         for i,group in ipairs(b.skillsTab.socketGroupList) do
@@ -147,6 +150,10 @@ local function evaluateMarket(b, opts)
         b.calcsTab:BuildOutput()
         local env=b.calcsTab.mainEnv
         assert(env.weaponSet==h.hero.weaponSet and env.player.mainSkill.activeEffect.grantedEffect.name==h.hero.skill)
+        if plan and not plan.unmet then
+            local unmet=mechanics.check(plan,b.calcsTab.mainOutput) or mechanics.checkSources(plan,b)
+            if unmet then return {error=unmet} end
+        end
         local stats={}
         for _,key in ipairs(opts.metrics) do
             local v=b.calcsTab.mainOutput[key]

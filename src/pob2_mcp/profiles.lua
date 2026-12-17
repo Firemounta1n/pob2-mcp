@@ -160,48 +160,43 @@ local function fields(b)
 end
 
 local profileNames={"baseline","mapping","boss","burst"}
-local function profilePlan(index,name,overrides)
-    local plan={name=name,settings={},reasons={}}
-    local function set(k,value,reason)
-        plan.settings[k]=value
-        plan.reasons[k]=reason
-    end
+local targets={mapping="None",boss="Pinnacle",burst="Pinnacle"}
+local function neutralInputs(index)
+    local settings={}
     for k,row in pairs(index) do
         if row.transient and ((row.input and row.input~=0) or
             (row.type=="countAllowZero" and row.input==nil and row.placeholder and row.placeholder~=0)) then
             local neutral=false
             if row.type~="check" then neutral=0 end
-            set(k,neutral,"Clear temporary override. Native effects still apply.")
+            settings[k]=neutral
         end
+    end
+    return settings
+end
+local function profilePlan(index,graph,name,overrides)
+    local plan={name=name,settings=neutralInputs(index),reasons={},warnings={}}
+    for k in pairs(plan.settings) do plan.reasons[k]="Clear temporary override. Native effects still apply." end
+    local function set(k,value,reason)
+        plan.settings[k]=value
+        plan.reasons[k]=reason
     end
     if name~="baseline" then
         if not index.enemyIsBoss then return nil,"missing_enemy_preset" end
-        set("enemyIsBoss",name=="mapping" and "None" or "Pinnacle","Assumed encounter")
+        set("enemyIsBoss",targets[name],"Assumed encounter")
     end
     if name=="mapping" and index.conditionKilledRecently then
         set("conditionKilledRecently",true,"Assume a recent kill while clearing")
-    elseif name=="burst" then
-        -- Pick at most one supported counter. Avoid combining different
-        -- windows or assuming that a projectile has already hit other targets.
-        local candidate,priority,tied=nil,0,false
-        for k,row in pairs(index) do
-            if row.maximum then
-                local rank=(row.ifPlayerFlag or row.ifMinionFlag) and 2 or (row.ifSkill and 1 or 0)
-                if rank>priority then
-                    candidate,priority,tied=k,rank,false
-                elseif rank==priority then tied=true end
-            end
-        end
-        if candidate and not tied then
-            set(candidate,index[candidate].maximum,"Conditional peak at PoB's limit. Uptime unknown.")
-        end
     end
+    local err=mechanics.resolve(graph,index,name,overrides or {},plan)
+    if err then return nil,err end
     for k,v in pairs(overrides or {}) do
         local row=index[k]
-        if not row or not row.adjustable or not (
+        local resource=k:match("^override(%u%a+Charges)$")
+        -- Charge counts have already been checked with their parent switches.
+        if not (resource and graph.charges[resource]) and (not row or not row.adjustable or not (
             (row.type=="check" and type(v)=="boolean") or
             (row.maximum and type(v)=="number" and v>=0 and v<=row.maximum and v%1==0)
-        ) then return nil,"invalid_profile_assumption_"..k end
+        )) then return nil,"invalid_profile_assumption_"..k end
         set(k,v,"Explicit scenario assumption")
     end
     return plan
@@ -220,6 +215,33 @@ local function configure(b,settings)
     env=b.calcsTab.mainEnv
     assert(group==b.mainSocketGroup and weapon==env.weaponSet and
         skill==env.player.mainSkill.activeEffect.grantedEffect,"unstable_profile_skill")
+end
+
+-- A manual checkbox must not become evidence for itself. Inspect a
+-- neutral copy, then restore the actual inputs before planning any sets.
+local function inspectMechanics(b,index,profile)
+    local neutral=neutralInputs(index)
+    local c=b.configTab
+    local target=targets[profile]
+    if target and target~=c.input.enemyIsBoss then neutral.enemyIsBoss=target end
+    local id=c.activeConfigSetId
+    local original=c.configSets[id]
+    if next(neutral) then
+        c.configSets[id]=copyTable(original)
+        c:SetActiveConfigSet(id,false,true)
+        configure(b,neutral)
+    end
+    local env=b.calcsTab.mainEnv
+    local points=thresholds(b,env.player)
+    local clean=index
+    if next(neutral) then clean=select(2,fields(b)) end
+    local graph=mechanics.inspect(b,clean,points)
+    if next(neutral) then
+        c.configSets[id]=original
+        c:SetActiveConfigSet(id,false,true)
+        configure(b,{})
+    end
+    return graph,points
 end
 
 local function profileStats(b,metrics)
@@ -317,9 +339,11 @@ local function evaluateProfiles(b,opts)
         return result
     end
     local rows,index=fields(b)
+    local graph,points=inspectMechanics(b,index)
+    result.mechanics=graph
     if opts.mode=="analyze" then
         result.fields=rows
-        result.thresholds=thresholds(b,env.player)
+        result.thresholds=points
         if env.minion then result.minionThresholds=thresholds(b,env.minion) end
         result.skills={}
         for _,s in ipairs(snap.skills) do
@@ -330,8 +354,17 @@ local function evaluateProfiles(b,opts)
     end
     local titles={}
     for _,set in pairs(c.configSets) do if set.title then titles[set.title]=true end end
+    local scenarios={}
+    -- Calculate probability evidence against each intended target before
+    -- switching any sets. Avoid carrying an easier target into a boss setup.
+    if c.input.enemyIsBoss then scenarios[c.input.enemyIsBoss]=graph end
     for _,name in ipairs(profileNames) do
-        local plan,reason=profilePlan(index,name,opts.assumptions and opts.assumptions[name])
+        local target=targets[name]
+        if target and not scenarios[target] then scenarios[target]=inspectMechanics(b,index,name) end
+    end
+    for _,name in ipairs(profileNames) do
+        local scenario=scenarios[targets[name]] or graph
+        local plan,reason=profilePlan(index,scenario,name,opts.assumptions and opts.assumptions[name])
         if not plan then return {error=reason} end
         local title="MCP "..name
         local i=1
@@ -342,6 +375,7 @@ local function evaluateProfiles(b,opts)
         local set=c:CopyConfigSet(original,title)
         c:SetActiveConfigSet(set.id,false,true)
         configure(b,plan.settings)
+        plan.unmet=mechanics.check(plan,b.calcsTab.mainOutput)
         plan.stats=profileStats(b,opts.metrics)
         plan.enemyLevel,plan.enemyIsBoss=c.enemyLevel,c.input.enemyIsBoss
         if opts.mode=="apply" then plan.id,plan.title=set.id,title end
