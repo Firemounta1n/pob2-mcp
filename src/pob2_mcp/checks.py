@@ -48,6 +48,17 @@ def violations(stats, rules=None, baseline=None):
         flags.append("lost_ChaosInoculation")
     for elem in ELEMENTS:
         target = rules.resists.get(elem, "cap")
+        # Report the baseline shortfall. In comparisons preserve an already
+        # uncapped chaos total unless the caller explicitly requested a target.
+        if (
+            elem == "Chaos"
+            and elem not in rules.resists
+            and baseline
+            and not baseline.get("ChaosInoculation")
+            and baseline.get("MissingChaosResist", 0) > 0
+            and type(baseline.get("ChaosResistTotal")) in (float, int)
+        ):
+            target = baseline["ChaosResistTotal"]
         if target == "ignore" or (elem == "Chaos" and stats.get("ChaosInoculation") is True):
             continue
         if target == "cap":

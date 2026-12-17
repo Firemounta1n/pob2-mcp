@@ -16,6 +16,7 @@ from pob2_mcp.checks import Rules
 from pob2_mcp.files import sha
 from pob2_mcp.filters import SlotFilter
 from pob2_mcp.market import Market
+from pob2_mcp.restore import CORE, TRADE, Recovery
 from pob2_mcp.runtime import PACKAGE, Runtime
 from pob2_mcp.worker import run
 
@@ -144,13 +145,22 @@ if opts.market then
             assert(#query.query.stats[1].filters>0)
             calls=calls+1
             assert(calls<=2)
-            response={id="fixture",result={tostring(calls)},total=1}
+            local ids={tostring(calls)}
+            if query.sort.price then
+                for i=2,101 do table.insert(ids,tostring(i)) end
+            end
+            response={id="fixture",result=ids,total=#ids}
         else
-            response={result={{id=tostring(calls),
+            response={result={}}
+            local ids=assert(url:match("/fetch/([^?]+)"))
+            for id in ids:gmatch("%d+") do
+                table.insert(response.result,{id=id,
                 item={name="Test Band",rarity="Rare",typeLine="Iron Ring",ilvl=35,
                       explicitMods={{description="+90 to maximum Life"}}},
                 listing={price={currency="divine",amount=1},
-                         account={name="DO_NOT_INCLUDE"},whisper="DO_NOT_INCLUDE"}}}}
+                         account={name="DO_NOT_INCLUDE"},whisper="DO_NOT_INCLUDE"}})
+            end
+            assert(#response.result<=10)
         end
         cb({header="HTTP/1.1 200 OK",body=json.encode(response)})
     end
@@ -229,6 +239,75 @@ class NativeTests(unittest.TestCase):
             self.assertEqual(temp.main.read_bytes(), original)
             temp.backup.unlink()
 
+    def test_verified_recovery(self):
+        rt = self.temp
+        for name in CORE | TRADE:
+            target = rt.home / name
+            target.parent.mkdir(exist_ok=True)
+            target.write_bytes((self.real.home / name).read_bytes())
+        original = rt.main.read_bytes()
+        guard = Recovery(rt, True)
+        guard.check()
+        self.assertEqual(rt.recovery["state"], "not_installed")
+        rt.install(trade=True)
+        installed = rt.main.read_bytes()
+        guard.check()
+        self.assertEqual(rt.recovery["state"], "verified")
+        # A same-version integrity repair can also replace the extension.
+        rt.main.write_bytes(original)
+        guard.check()
+        self.assertEqual(rt.recovery["state"], "restored", rt.recovery)
+        self.assertEqual(rt.main.read_bytes(), installed)
+        rt.main.write_bytes(b"-- unrelated changes")
+        guard.check()
+        self.assertEqual(rt.recovery["state"], "blocked")
+        self.assertEqual(rt.main.read_bytes(), b"-- unrelated changes")
+        rt.main.write_bytes(original)
+        manifest = rt.home / "manifest.xml"
+        initial = manifest.read_bytes()
+        manifest.write_bytes(initial.replace(b'number="0.26.0"', b'number="0.26.1"'))
+        guard.check()
+        self.assertEqual(rt.version, "0.26.1")
+        self.assertEqual(rt.recovery["state"], "restored", rt.recovery)
+        self.assertEqual(rt.main.read_bytes(), installed)
+        self.assertEqual(rt.backup.read_bytes(), original)
+        rt.main.write_bytes(original)
+        mod = rt.home / "Classes/TradeQuery.lua"
+        mod.write_bytes(b"-- changed")
+        guard.check()
+        self.assertEqual(rt.recovery["state"], "blocked")
+        self.assertEqual(rt.main.read_bytes(), original)
+        mod.write_bytes((self.real.home / "Classes/TradeQuery.lua").read_bytes())
+        manifest.write_bytes(initial.replace(b'number="0.26.0"', b'number="0.27.0"'))
+        guard.check()
+        self.assertEqual(rt.recovery["state"], "blocked")
+        self.assertEqual(rt.main.read_bytes(), original)
+        manifest.write_bytes(initial)
+        rt.install(remove=True)
+        guard.check()
+        self.assertEqual(rt.recovery["state"], "not_installed")
+        self.assertEqual(rt.main.read_bytes(), original)
+
+    def test_quest_hashes_in_character_and_export(self):
+        fixture = character()
+        fixture["passives"].update(
+            hashes=[46213, 14354, 55625, 7855],
+            quest_stats=[],
+            skill_overrides={
+                "7855": {"id": "QuestFlagRewardPassiveTattoo3_2Used_", "name": "Test", "stats": []}
+            },
+        )
+        cache = self.temp.home / "poe_api_response.json"
+        initial = json.dumps({"character": fixture}).encode()
+        cache.write_bytes(initial)
+        current = inspect_character(self.temp, skill="Spark")
+        self.assertEqual(current["stats"]["Spirit"], 100)
+        self.assertEqual(current["questRewards"]["mapped"]["Ngamahu's Test"], 2)
+        source = inspect_character(self.temp, current["sha256"], export=True)
+        rebuilt = self.temp.worker(source)
+        self.assertEqual(rebuilt["stats"]["Spirit"], 100)
+        self.assertEqual(cache.read_bytes(), initial)
+
     def test_character_and_custom_filters(self):
         temp = self.temp
         temp.main.parent.mkdir()
@@ -265,11 +344,13 @@ class NativeTests(unittest.TestCase):
                     "div",
                     3,
                     filters=filters,
+                    pages=10,
                     group=1,
                     character_sha256=imported["sha256"],
                     rules=Rules(),
                 )
                 self.assertEqual(plan["source"], "character")
+                self.assertEqual(plan["maxItemsPerSlot"], 100)
                 self.assertFalse(plan["submitted"])
                 self.assertNotIn("Fixture", str(plan))
                 cache.write_bytes(cache.read_bytes() + b" ")
@@ -277,9 +358,9 @@ class NativeTests(unittest.TestCase):
                     api.start(plan["plan_id"])
                 cache.write_bytes(json.dumps({"character": fixture}).encode())
                 run = api.start(plan["plan_id"])
-                result = api.review(run["run_id"], wait=5)
+                result = api.review(run["run_id"], wait=25)
                 self.assertEqual(result["source"], "character")
-                self.assertEqual(result["checked"], 1)
+                self.assertEqual(result["checked"], 100)
                 self.assertIn("MissingColdResist", result["excludedByReason"])
                 self.assertFalse(result["bestSingles"])
                 self.assertEqual(temp.live()["equipment"], base["equipment"])
@@ -309,6 +390,10 @@ class NativeTests(unittest.TestCase):
                     for s in ("Ring 1", "Ring 2")
                 ]
                 plan = api.prepare(base, jobs, "div", 3)
+                self.assertEqual(plan["pages"], 2)
+                for invalid in [0, 11, True, 1.5]:
+                    with self.assertRaisesRegex(ValueError, "pages"):
+                        api.prepare(base, jobs, "div", 3, pages=invalid)
                 self.assertFalse(plan["submitted"])
                 self.assertTrue(plan["queries"]["Ring 1"]["weights"])
                 sent = api.start(plan["plan_id"])

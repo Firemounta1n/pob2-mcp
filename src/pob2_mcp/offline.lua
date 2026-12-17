@@ -12,6 +12,25 @@ local function evaluate(changes)
         -- must be active before importing the off hand.
         local ch = request.character
         b.importTab:ImportPassiveTreeAndJewels(ch)
+        if request.rewards and next(request.rewards) then
+            -- Restore only recognized quest passives on the detached character.
+            -- The stock importer has already handled any legacy quest_stats.
+            local applied = {}
+            for _,quest in ipairs(data.questRewards) do
+                local value = request.rewards[quest.Info]
+                if value and quest.useConfig then
+                    local key = "quest"..quest.Description..quest.Area..quest.Info
+                    if quest.Options then value = assert(quest.Options[value]) end
+                    b.configTab.input[key] = value
+                    applied[quest.Info] = true
+                end
+            end
+            for key in pairs(request.rewards) do
+                if not applied[key] then return {error="unsupported_quest_reward"} end
+            end
+            b.configTab:BuildModList()
+            b.configTab:UpdateControls()
+        end
         b.calcsTab:BuildOutput()
         b.importTab:ImportItemsAndSkills(ch)
         b.importTab.lastLeague = ch.league
@@ -40,7 +59,9 @@ local function evaluate(changes)
         end
     end
     if request.market then return evaluateMarket(b,request.market) end
-    local hadCI = b.calcsTab.mainOutput.ChaosInoculation
+    local stats = b.calcsTab.mainOutput
+    local before = {ChaosInoculation=stats.ChaosInoculation,
+        MissingChaosResist=stats.MissingChaosResist,ChaosResistTotal=stats.ChaosResistTotal}
     if changes and #changes>0 then
         local ok, err = pcall(offlineApply, b, {mode="edit", changes=changes})
         if not ok then return {error=type(err)=="table" and err.code or "invalid_change"} end
@@ -48,7 +69,7 @@ local function evaluate(changes)
     end
     if request.query then return offlineNodes(b, request) end
     local result = heroSnapshot(b)
-    if hadCI then result.before={ChaosInoculation=true} end
+    if changes and #changes>0 then result.before=before end
     if result.hero then result.hero.unsaved=nil end
     if request.export then result.xml=assert(b:SaveDB("MCP")) end
     return result

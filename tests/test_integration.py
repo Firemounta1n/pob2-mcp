@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from pob2_mcp.character import check_equipment, compare_equipment, read_cache
 from pob2_mcp.checks import ELEMENTS, Rules, violations
 from pob2_mcp.filters import SlotFilter
+from pob2_mcp.rewards import quest_rewards
 from pob2_mcp.runtime import Runtime
 from pob2_mcp.server import create
 from pob2_mcp.updates import inspect_local, version_tuple
@@ -49,6 +50,41 @@ class ConstraintTests(unittest.TestCase):
         self.assertIn("Dex", violations(dict(self.stats, Dex=6), Rules()))
         with self.assertRaises(ValidationError):
             Rules(resists={"Chaso": "ignore"})
+
+    def test_existing_chaos_shortfall(self):
+        base = dict(self.stats, ChaosResistTotal=30, MissingChaosResist=45)
+        self.assertEqual(violations(base, Rules()), ["MissingChaosResist"])
+        for value in (30, 45, 80):
+            trial = dict(base, ChaosResistTotal=value, MissingChaosResist=max(0, 75 - value))
+            self.assertFalse(violations(trial, Rules(), base))
+        worse = dict(base, ChaosResistTotal=29, MissingChaosResist=46)
+        self.assertEqual(violations(worse, Rules(), base), ["ChaosResistTotal"])
+        self.assertIn("MissingChaosResist", violations(base, Rules(resists={"Chaos": "cap"}), base))
+        self.assertIn("MissingChaosResist", violations(base, Rules(), self.stats))
+        self.assertIn("MissingColdResist", violations(dict(base, MissingColdResist=1), Rules(), base))
+        immune = dict(base, ChaosInoculation=True)
+        self.assertIn("lost_ChaosInoculation", violations(base, Rules(), immune))
+
+    def test_campaign_hashes_and_null_variants(self):
+        p = {
+            "quest_stats": ["5 [BrokenFace|Broken Boss Faces]"],
+            "hashes": [46213, 14354, 55625, 48343, 22820, 7855],
+            "skill_overrides": {"22820": None, "7855": {"id": "QuestFlagRewardPassiveTattoo3_2Used_"}},
+        }
+        result = quest_rewards(p)
+        self.assertEqual(result["unresolved"], ["Medallion"])
+        self.assertEqual(
+            result["mapped"],
+            {
+                "King In The Mists": True,
+                "Ignagduk": True,
+                "Lythara": True,
+                "Molten Shrine": True,
+                "Ngamahu's Test": 2,
+            },
+        )
+        self.assertFalse(quest_rewards(dict(p, quest_stats=["+100 to Spirit"]))["mapped"])
+        self.assertFalse(quest_rewards(dict(p, hashes=[]))["mapped"])
 
     def test_resources(self):
         stats = dict(self.stats, SpiritUnreserved=-1)
@@ -145,6 +181,10 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         runtime = Runtime(self.home)
         for live, trade in ((False, False), (True, False), (True, True)):
             server = create(runtime, character=True, live=live, trade=trade, updates=True)
+            for tool in await server.list_tools():
+                if tool.name in {"pob_trade_weights", "pob_trade_filters"}:
+                    pages = tool.inputSchema["properties"]["pages"]
+                    self.assertEqual((pages["minimum"], pages["maximum"], pages["default"]), (1, 10, 2))
             tools = {t.name: t.annotations for t in await server.list_tools()}
             self.assertTrue(tools["pob_character"].readOnlyHint)
             self.assertTrue(tools["pob_update_status"].openWorldHint)

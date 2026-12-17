@@ -243,7 +243,10 @@ local function snapshot(b, id)
     h.token,h.undo,h.redo,h.bridgeVersion = session.token,#session.undo,#session.redo,2
     h.hasFile = not not b.dbFileName
     if market then h.trade,h.tradeRun=market.status(b),market.lastRun() end
-    if market then h.characterRefresh=market.refreshState() end
+    if market then
+        h.characterRefresh=market.refreshState()
+        h.maxTradePages=10
+    end
     return data
 end
 

@@ -145,7 +145,7 @@ function market.tick()
     local t=batch
     if not t or t.state~="pending" then return end
     if not sameBuild(t) then return fail(t,"build_changed") end
-    if os.time()-t.started>150 then return fail(t,"timeout") end
+    if os.time()-t.started>t.timeout then return fail(t,"timeout") end
     if t.tab.tradeQuery.gearLinked then return fail(t,"legacy_link_active") end
     if not t.authenticated then return end
     if not main.api.authToken then return fail(t,"login_required") end
@@ -187,8 +187,12 @@ function market.start(b,q)
     end
     -- Share PoB's rate limiter with the manual UI but keep the job queues separate.
     local queue=new("TradeQueryRequests"):TradeQueryRequests(b.itemsTab.tradeQuery.tradeQueryRequests.rateLimiter)
-    queue.maxFetchPerSearch=20
+    local pages=q.pages
+    if pages==nil then pages=2 end
+    assert(type(pages)=="number" and pages>=1 and pages<=10 and pages==math.floor(pages))
+    queue.maxFetchPerSearch=10*pages
     local t={id=q.id,tab=b.itemsTab,revision=b.outputRevision,league=q.league,limit=q.limit,
+        timeout=math.max(150,15*#q.jobs*(pages+1)),
         currency=q.currency,queue=queue,jobs=q.jobs,index=1,started=os.time(),state="pending",results={}}
     batch=t
     local ok=pcall(function()

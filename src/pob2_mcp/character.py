@@ -4,6 +4,7 @@ import hashlib
 import json
 
 from .files import sha, verify
+from .rewards import quest_rewards
 
 SLOTS = {
     "Weapon": "Weapon 1",
@@ -62,8 +63,16 @@ def inspect_character(runtime, expected=None, *, skill=None, group=None, changes
     if changes and not expected:
         raise ValueError("Pass the inspected character SHA-256 before simulating changes.")
     ch, digest, modified = read_cache(runtime, expected)
+    rewards = quest_rewards(ch["passives"])
     data = runtime.worker(
-        {"name": "Character", "character": ch, "skill": skill, "group": group, "export": True}
+        {
+            "name": "Character",
+            "character": ch,
+            "rewards": rewards["mapped"],
+            "skill": skill,
+            "group": group,
+            "export": True,
+        }
     )
     if "error" in data:
         raise ValueError(data["error"])
@@ -79,7 +88,14 @@ def inspect_character(runtime, expected=None, *, skill=None, group=None, changes
     read_cache(runtime, digest)
     if export:
         return {"name": "Character", "xml": xml}
-    return dict(data, source="character", sha256=digest, modified=modified, simulated=bool(changes))
+    return dict(
+        data,
+        source="character",
+        sha256=digest,
+        modified=modified,
+        simulated=bool(changes),
+        questRewards=rewards,
+    )
 
 
 def compare_equipment(character, saved):

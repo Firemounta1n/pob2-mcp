@@ -43,9 +43,16 @@ def main():
         "--check-updates", action="store_true", help="Offer manual GitHub version checks"
     )
     parser.add_argument("--live", action="store_true", help="Allow an already installed local bridge")
+    parser.add_argument(
+        "--auto-restore",
+        action="store_true",
+        help="Restore a previously installed Live bridge after verified PoB updates",
+    )
     parser.add_argument("--trade", action="store_true", help="Opt into PoB-native item searches")
     parser.add_argument("--allow-write", action="store_true", help="Register editing and saving tools")
     args = parser.parse_args()
+    if args.auto_restore and (args.command != "serve" or not args.live):
+        parser.error("--auto-restore requires serve --live.")
     settings = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "pob2-mcp" / "home.txt"
     try:
         home = args.home or os.environ.get("POB2_HOME")
@@ -79,6 +86,10 @@ def main():
 
             if args.trade and not args.live:
                 parser.error("--trade requires --live when serving.")
+            if args.auto_restore:
+                from .restore import Recovery
+
+                Recovery(runtime, args.trade).start()
             create(
                 runtime,
                 writable=args.allow_write,

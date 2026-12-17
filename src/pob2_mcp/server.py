@@ -64,6 +64,8 @@ def create(
             "tradeEnabled": trade and live,
             "writable": writable,
         }
+        if runtime.recovery is not None:
+            result["autoRestore"] = runtime.recovery
         if live:
             try:
                 result["live"] = (await asyncio.to_thread(runtime.live))["hero"]
@@ -185,7 +187,12 @@ def create(
                 group=group,
                 changes=serialize(changes or []),
             )
-            result = dict(summary(data), modified=data["modified"], simulated=data["simulated"])
+            result = dict(
+                summary(data),
+                modified=data["modified"],
+                simulated=data["simulated"],
+                questRewards=data["questRewards"],
+            )
             if compare_saved:
                 saved = await asyncio.to_thread(runtime.evaluate, compare_saved)
                 result["comparison"] = compare_equipment(data, saved)
@@ -276,6 +283,9 @@ def create(
 
 Positive = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 RunId = Annotated[str, Field(pattern="^[a-f0-9]{24}$")]
+Pages = Annotated[
+    int, Field(strict=True, ge=1, le=10, description="Pages per slot, up to 10 items each")
+]
 
 
 def register_market(server, market):
@@ -305,6 +315,7 @@ def register_market(server, market):
         group: Index | None = None,
         character_sha256: Digest | None = None,
         rules: Rules | None = None,
+        pages: Pages = 2,
     ) -> dict[str, Any]:
         """Prepare per-slot stat ranges, base, category and optional physical DPS bounds.
         Search is price-ascending. Weights rank the simulated results. No market request.
@@ -323,6 +334,7 @@ def register_market(server, market):
             skill=skill,
             group=group,
             character_sha256=character_sha256,
+            pages=pages,
             rules=rules,
             filters=filters,
         )
@@ -338,6 +350,7 @@ def register_market(server, market):
         group: Index | None = None,
         character_sha256: Digest | None = None,
         rules: Rules | None = None,
+        pages: Pages = 2,
     ) -> dict[str, Any]:
         """Prepare Find Best filters from the open build or an explicit character_sha256. No market request.
         Use equipped PoB slot names, numeric stats such as Life or CombinedDPS and optional
@@ -361,6 +374,7 @@ def register_market(server, market):
             skill=skill,
             group=group,
             character_sha256=character_sha256,
+            pages=pages,
             rules=rules,
         )
 

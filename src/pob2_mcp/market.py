@@ -38,6 +38,7 @@ METRICS = (
     "ReqDex",
     "ReqInt",
     "SpiritUnreserved",
+    "Spirit",
     "ManaUnreserved",
     "ManaPerSecondCost",
     "CombinedDPS",
@@ -154,8 +155,13 @@ class Market:
         character_sha256=None,
         rules=None,
         filters=None,
+        pages=2,
     ):
         h = snapshot["hero"]
+        if type(pages) is not int or not 1 <= pages <= 10:
+            raise ValueError("Choose 1 to 10 pages per slot.")
+        if pages != 2 and h.get("maxTradePages", 0) < pages:
+            raise ValueError("Update the trade bridge and restart PoB for configurable pages.")
         if not 1 <= len(jobs) <= 11 or len({j["slot"] for j in jobs}) != len(jobs):
             raise ValueError("Specify 1 to 11 unique equipped slots.")
         if currency not in CURRENCIES or not math.isfinite(budget) or budget <= 0:
@@ -228,6 +234,7 @@ class Market:
             raise ValueError("Queries exceed the bridge limit. Use fewer filters or slots.")
         plan = {
             "character_sha256": character_sha256,
+            "pages": pages,
             "rules": rules.model_dump() if rules is not None else None,
             "token": h["token"],
             "league": h["lastLeague"],
@@ -245,6 +252,8 @@ class Market:
         return {
             "plan_id": key,
             "submitted": False,
+            "pages": pages,
+            "maxItemsPerSlot": pages * 10,
             "source": "character" if character_sha256 else "live",
             "character_sha256": character_sha256,
             "baselineFlags": violations(result["base"], rules),
@@ -268,6 +277,7 @@ class Market:
         result = {
             "run_id": run,
             "source": "character" if plan.get("character_sha256") else "live",
+            "pages": plan.get("pages", 2),
             "state": "queued",
             "budget": plan["budget"],
             "currency": plan["currency"],
@@ -283,6 +293,8 @@ class Market:
             raise ValueError("Plan expired or build changed. Recompute the weights.")
         if hero["trade"] != "ready":
             raise ValueError("PoB Trader: " + hero["trade"])
+        if result["pages"] != 2 and hero.get("maxTradePages", 0) < result["pages"]:
+            raise ValueError("Restart PoB with the updated trade bridge.")
         if plan.get("character_sha256"):
             if not self.allow_character:
                 raise ValueError("Character cache access requires --character.")
@@ -297,6 +309,7 @@ class Market:
                 "start",
                 id=run,
                 jobs=plan["jobs"],
+                pages=result["pages"],
                 currency=CURRENCIES[plan["currency"]],
                 league=plan["league"],
                 limit=plan["budget"],
@@ -426,6 +439,7 @@ class Market:
             "run_id": run,
             "state": "complete",
             "source": "character" if plan.get("character_sha256") else "live",
+            "pages": plan.get("pages", 2),
             "character_sha256": plan.get("character_sha256"),
             "baselineFlags": violations(base, rules),
             "excludedByReason": dict(Counter(flag for r in rows for flag in r["flags"])),
