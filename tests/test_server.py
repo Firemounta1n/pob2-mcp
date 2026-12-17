@@ -15,6 +15,7 @@ from pob2_mcp.models import Config, Equip
 from pob2_mcp.profiles import ProfileSource, evaluate
 from pob2_mcp.runtime import Runtime, patch
 from pob2_mcp.server import create
+from pob2_mcp.trade_links import TradeLocale, offer_urls, trade_urls
 
 XML = b'<PathOfBuilding2><Build level="40" targetVersion="0_1" viewMode="TREE"/></PathOfBuilding2>'
 
@@ -39,7 +40,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         selector = {"base": "Iron Ring", "itemLevel": 70, "filters": stats}
         url = trade_link("Test League", item, selector)
         self.assertEqual(url, trade_link("Test League", dict(item, price=9), selector))
-        query = json.loads(gzip.decompress(base64.urlsafe_b64decode(url.rsplit("/", 1)[1])))
+        query = self.decode_search(url)
         self.assertNotIn("trade_filters", query["filters"])
         self.assertEqual(query["stats"][0]["filters"], stats)
         self.assertEqual(query["filters"]["type_filters"]["filters"]["ilvl"], {"min": 70, "max": 70})
@@ -47,6 +48,102 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         for league in ("../path", "..", "Bad\nLeague"):
             with self.assertRaises(ValueError):
                 trade_link(league, item, selector)
+
+    def decode_search(self, url):
+        blob = url.rsplit("/", 1)[1]
+        self.assertRegex(blob, r"^H4sIAAAAAAAA[A-Za-z0-9_-]+$")
+        return json.loads(gzip.decompress(base64.urlsafe_b64decode(blob + "=" * (-len(blob) % 4))))
+
+    def test_trade_site_locale_and_envelope(self):
+        league = "Conquerors of Wraeclast"
+        segment = "/trade2/search/poe2/Conquerors%20of%20Wraeclast/"
+        q = {"status": {"option": "securable"}, "stats": [{"type": "and", "filters": []}]}
+        # Captured in the RU trade UI, without item filters.
+        sample = (
+            "H4sIAAAAAAAACqtWKi5JLCktVrKqVsovKMnMz1OyUipOTS4tSkzKSVWq1QHLFytZRVcrlVQWpCp"
+            "ZKSXmpSjpKKVl5pSkFoEkYmtjawH6Jta0RwAAAA"
+        )
+        self.assertEqual(self.decode_search("/" + sample), q)
+        locale = TradeLocale(language="ru", bases={"Sapphire": "Сапфир"})
+        self.assertEqual(self.decode_search(trade_urls(league, q, locale)["localizedTradeUrl"]), q)
+        q["type"] = "Sapphire"
+        links = trade_urls(league, q, locale)
+        self.assertTrue(links["localizedTradeUrl"].startswith("https://ru.pathofexile.com" + segment))
+        self.assertTrue(links["tradeUrl"].startswith("https://www.pathofexile.com" + segment))
+        self.assertEqual(self.decode_search(links["localizedTradeUrl"]), dict(q, type="Сапфир"))
+        self.assertEqual(self.decode_search(links["tradeUrl"]), q)
+        self.assertEqual(q["type"], "Sapphire")
+        for unknown in (
+            dict(q, type="Unknown"),
+            dict(q, name="Unknown"),
+            dict(q, type={"option": "X"}),
+        ):
+            self.assertEqual(trade_urls(league, unknown, locale), trade_urls(league, unknown))
+        with self.assertRaises(ValueError):
+            trade_urls(league, {"query": q, "sort": {"price": "asc"}})
+
+    def test_offer_localizes_base_and_keeps_rolls(self):
+        rows = [{"id": "explicit.stat_669069897", "value": {"min": 7.2, "max": 7.2}}]
+        selector = {"base": "Lethal Trap", "itemLevel": 76, "filters": rows}
+        item = {"currency": "divine", "price": 10, "raw": "DO_NOT_INCLUDE"}
+        locale = TradeLocale(language="ru-RU", bases={"Lethal Trap": "Смертельная ловушка"})
+        links = offer_urls("Test League", item, selector, locale)
+        en = self.decode_search(links["tradeUrl"])
+        ru = self.decode_search(links["localizedTradeUrl"])
+        self.assertEqual(ru, dict(en, type="Смертельная ловушка"))
+        self.assertEqual(ru["stats"][0]["filters"], rows)
+        self.assertNotIn("DO_NOT_INCLUDE", str(ru))
+
+    def test_english_remains_identical_across_locales(self):
+        league = "Test & League #1"
+        item = {"currency": "divine", "price": 2}
+        selector = {"base": "Iron Ring", "itemLevel": 83, "filters": []}
+        default = trade_link(league, item, selector)
+        self.assertIn("www.pathofexile.com/trade2/search/poe2/Test%20%26%20League%20%231/", default)
+        english = self.decode_search(default)
+        self.assertEqual(english["type"], "Iron Ring")
+        for tag, host, text in [
+            ("de-DE", "de", "Eisenring"),
+            ("fr", "fr", "Bague en fer"),
+            ("ja_JP", "jp", "鉄の指輪"),
+            ("ru", "ru", "Железное кольцо"),
+        ]:
+            with self.subTest(tag=tag):
+                locale = TradeLocale(language=tag, bases={"Iron Ring": text})
+                links = offer_urls(league, item, selector, locale)
+                self.assertEqual(links["tradeUrl"], default)
+                local = links["localizedTradeUrl"]
+                self.assertTrue(local.startswith(f"https://{host}.pathofexile.com/trade2/"))
+                self.assertEqual(self.decode_search(local), dict(english, type=text))
+        for tag in ("en-US", "ru", "fr", "ja", "zh-Hant", "xx"):
+            locale = TradeLocale(language=tag)
+            self.assertEqual(offer_urls(league, item, selector, locale), {"tradeUrl": default})
+
+    def test_neutral_weighted_filter_and_host_allowlist(self):
+        q = {
+            "status": {"option": "securable"},
+            "stats": [
+                {"type": "weight", "filters": [{"id": "explicit.stat_1", "value": {"weight": 2.5}}]}
+            ],
+            "filters": {"trade_filters": {"filters": {"price": {"max": 7.5, "option": "divine"}}}},
+        }
+        en = trade_urls("Test", q)
+        self.assertEqual(list(en), ["tradeUrl"])
+        for tag, host in [
+            ("pt-BR", "br.pathofexile.com"),
+            ("ko", "poe.kakaogames.com"),
+            ("es", "es.pathofexile.com"),
+            ("th", "th.pathofexile.com"),
+        ]:
+            links = trade_urls("Test", q, TradeLocale(language=tag))
+            self.assertEqual(links["tradeUrl"], en["tradeUrl"])
+            self.assertTrue(links["localizedTradeUrl"].startswith("https://" + host + "/trade2/"))
+            self.assertEqual(self.decode_search(links["localizedTradeUrl"]), q)
+        for bad in ("ru.example.org", "../fr", "https://example.org", "en#test", "jp/"):
+            with self.assertRaises(ValidationError):
+                TradeLocale(language=bad)
+        with self.assertRaises(ValidationError):
+            TradeLocale(language="fr", bases={"Iron Ring": " "})
 
     def test_file_boundaries(self):
         for name in ("..", "../outside", "a\\b", "x.xml", "CON", "D:evil", "test.", "a\n"):

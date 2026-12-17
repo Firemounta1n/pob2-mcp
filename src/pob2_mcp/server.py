@@ -16,6 +16,7 @@ from .market import Market
 from .models import Change, Digest, Edit, Index, Name, Sets, Token
 from .profiles import Overrides, Profile, register_profiles
 from .runtime import Runtime
+from .trade_links import TradeLocale
 
 READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
 LOCAL = ToolAnnotations(
@@ -346,8 +347,11 @@ def register_market(server, market, profiles):
         pages: Pages = 2,
         profile: Profile | None = None,
         overrides: Overrides | None = None,
+        link_locale: TradeLocale | None = None,
     ) -> dict[str, Any]:
-        """Prepare per-slot stat ranges, base, category and optional physical DPS bounds.
+        """Prepare per-slot stat ranges, English PoB base, category and optional physical DPS bounds.
+        tradeUrl always uses English. Optional link_locale adds a localizedTradeUrl when possible.
+        Supply only verified translations. Never change the domain of a generated link.
         Search is price-ascending. Weights rank the simulated results. No market request.
         """
         jobs = [
@@ -367,6 +371,7 @@ def register_market(server, market, profiles):
             pages=pages,
             rules=rules,
             filters=filters,
+            link_locale=link_locale,
             **scenario(profile, overrides),
         )
 
@@ -384,8 +389,10 @@ def register_market(server, market, profiles):
         pages: Pages = 2,
         profile: Profile | None = None,
         overrides: Overrides | None = None,
+        link_locale: TradeLocale | None = None,
     ) -> dict[str, Any]:
         """Prepare Find Best filters from the open build or an explicit character_sha256. No market request.
+        tradeUrl always uses English. Optional link_locale adds a localizedTradeUrl when possible.
         Use equipped PoB slot names, numeric stats such as Life or CombinedDPS and optional
         minimums keyed by trade stat ID. Skill defaults to the current skill. Inspect before sending.
         """
@@ -409,6 +416,7 @@ def register_market(server, market, profiles):
             character_sha256=character_sha256,
             pages=pages,
             rules=rules,
+            link_locale=link_locale,
             **scenario(profile, overrides),
         )
 
@@ -422,7 +430,8 @@ def register_market(server, market, profiles):
     ) -> dict[str, Any]:
         """Only on an explicit market request and budget. Submit once via authenticated PoB.
         Evaluate against the selected source. On pending/timeout use pob_trade_review only.
-        Show offers[].tradeUrl for each recommended item. These are filtered searches. Prices can change.
+        Use offers[].tradeUrl for items and searchUrls[slot].tradeUrl for alternatives.
+        Keep the English link alongside any localizedTradeUrl. Never rewrite a URL. Prices can change.
         """
         sent = await asyncio.to_thread(market.start, plan_id)
         if sent["state"] not in ("pending", "complete") or not wait_seconds:
@@ -441,9 +450,12 @@ def register_market(server, market, profiles):
         rules: Rules | None = None,
         profile: Profile | None = None,
         overrides: Overrides | None = None,
+        link_locale: TradeLocale | None = None,
     ) -> dict[str, Any]:
         """Review cached results and optional pairs under one budget. Show each offer's tradeUrl.
-        Links are filtered searches. Check name, current price and mods before trading.
+        For alternatives use searchUrls[slot].tradeUrl. link_locale can override the plan's locale.
+        Keep the English link alongside any localizedTradeUrl. Use verified base translations only.
+        Keep the original host and path. Check name, current price and mods before trading.
         """
         return await asyncio.to_thread(
             market.review,
@@ -452,5 +464,6 @@ def register_market(server, market, profiles):
             budget=budget,
             top=top,
             rules=rules,
+            link_locale=link_locale,
             **scenario(profile, overrides),
         )

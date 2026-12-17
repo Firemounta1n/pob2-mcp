@@ -1,7 +1,5 @@
 """Generate and score locally. Only an explicit start can enqueue a native Trader request."""
 
-import base64
-import gzip
 import itertools
 import json
 import math
@@ -9,11 +7,11 @@ import re
 import time
 from collections import Counter
 from decimal import Decimal
-from urllib.parse import quote
 
 from .character import inspect_character, match_live_character
 from .checks import EXTRA_STATS, Rules, violations
 from .files import atomic, sha
+from .trade_links import TradeLocale, offer_urls, trade_urls
 
 METRICS = (
     "Life",
@@ -57,26 +55,8 @@ def encode(data):
 
 
 def trade_link(league, item, selector):
-    """Match the cached offer on the trade site without a new request or seller data."""
-    if not league or league in {".", ".."} or re.search(r"[/\\\x00-\x1f]", league):
-        raise ValueError("Invalid trade league.")
-    # Prices change after collection. For distinctive items match stable properties
-    # only. Keep the original buyout as a tie-breaker for sparse stat matches.
-    filters = {}
-    if level := selector.get("itemLevel"):
-        filters["type_filters"] = {"filters": {"ilvl": {"min": level, "max": level}}}
-    if len(selector["filters"]) < 3:
-        price = {"option": item["currency"], "min": item["price"], "max": item["price"]}
-        filters["trade_filters"] = {"filters": {"price": price}}
-    query = {
-        "status": {"option": "securable"},
-        "filters": filters,
-        "stats": [{"type": "and", "filters": selector["filters"]}],
-    }
-    if selector.get("base"):
-        query["type"] = selector["base"]
-    block = base64.urlsafe_b64encode(gzip.compress(encode(query), mtime=0)).decode("ascii")
-    return f"https://www.pathofexile.com/trade2/search/poe2/{quote(league, safe='')}/{block}"
+    """The original single-URL API always returns the English link."""
+    return offer_urls(league, item, selector)["tradeUrl"]
 
 
 def compact(stats, metrics=METRICS):
@@ -158,6 +138,7 @@ class Market:
         pages=2,
         profile=None,
         overrides=None,
+        link_locale: TradeLocale | None = None,
     ):
         h = snapshot["hero"]
         if type(pages) is not int or not 1 <= pages <= 10:
@@ -226,6 +207,7 @@ class Market:
             payload.append({"slot": job["slot"], "body": body, "custom": filters is not None})
             summaries[job.get("name", job["slot"])] = {
                 "slot": job["slot"],
+                **trade_urls(h["lastLeague"], query, link_locale),
                 "weights": row["weights"],
                 "required": job.get("required", []),
                 "tested": row["tested"],
@@ -250,6 +232,8 @@ class Market:
             "context": context or {},
             "created": time.time_ns(),
         }
+        if link_locale is not None:
+            plan["link_locale"] = link_locale.model_dump()
         raw = encode(plan)
         key = sha(raw)
         atomic(self.store / "plans" / (key + ".json"), raw)
@@ -385,10 +369,13 @@ class Market:
         rules=None,
         profile=None,
         overrides=None,
+        link_locale: TradeLocale | None = None,
     ):
         plan, data, h = self.read(run, wait)
         if data["state"] != "complete":
             return {k: v for k, v in data.items() if k != "results"}
+        if link_locale is None and plan.get("link_locale") is not None:
+            link_locale = TradeLocale.model_validate(plan["link_locale"])
         limit = plan["budget"] if budget is None else budget
         if not 0 < limit <= plan["budget"]:
             raise ValueError("Review budget cannot exceed the search budget.")
@@ -432,8 +419,8 @@ class Market:
                     selector = trial["selectors"][index]
                     if selector.get("base"):
                         if key not in links:
-                            links[key] = trade_link(plan["league"], item, selector)
-                        offer.update(name=trial["names"][index], tradeUrl=links[key])
+                            links[key] = offer_urls(plan["league"], item, selector, link_locale)
+                        offer.update(name=trial["names"][index], **links[key])
                 offers.append(offer)
             rows.append(
                 {
@@ -467,6 +454,10 @@ class Market:
             "currency": plan["currency"],
             "league": plan["league"],
             "tradeUrlKind": "filtered_search",
+            "searchUrls": {
+                job["slot"]: trade_urls(plan["league"], json.loads(job["body"])["query"], link_locale)
+                for job in plan["jobs"]
+            },
             "checked": len(rows),
             "received": sum(len(g["rows"]) for g in data["results"]),
         }

@@ -26,7 +26,10 @@ class SlotFilter(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     category: Annotated[str, Field(pattern=r"^[a-z0-9_.]+$", max_length=60)]
     stats: dict[Stat, Bounds] = Field(min_length=1, max_length=30)
-    base: Annotated[str, Field(min_length=1, max_length=96)] | None = None
+    base: (
+        Annotated[str, Field(min_length=1, max_length=96, description="Exact English PoB base name.")]
+        | None
+    ) = None
     pdps: Bounds | None = None
 
     def query(self, currency, budget):

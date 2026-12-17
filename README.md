@@ -230,6 +230,20 @@ On a live timeout, check that the correct portable copy is running with its own 
 
 Each ranked result includes an `offers` array. Use each offer's `name`, `cost` and `tradeUrl` to show separate links for both items in a pair. The URL uses PoB's compressed search format and filters by league, base, item level when available and recognized modifier rolls. With fewer than three matched rolls it also filters by the original price. Otherwise it can find a repriced item. The returned cost and budget calculation always reflect the original snapshot. It contains no seller name or login data. Creating a link does not contact the market. A filtered search can match multiple items or none after a sale or price change. Check the name, item details and current price before trading.
 
+#### Trade links across languages
+
+Use the English `tradeUrl` as supplied, regardless of the player's language. For alternatives use `queries[key].tradeUrl` in a plan or `searchUrls[slot].tradeUrl` in a completed review. These links preserve the original search filters and price ceiling. The website controls sorting. Changing a URL's host alone can invalidate the base name inside the compressed query.
+
+Both planners and `pob_trade_review` accept an optional `link_locale`. Use the English PoB name in the search filter. To add a second link, provide the language and any exact base translations verified in the target trade UI.
+
+```json
+{"link_locale":{"language":"fr","bases":{"Iron Ring":"Bague en fer"}}}
+```
+
+The server always retains `tradeUrl`. It adds `localizedTradeUrl` for language-neutral filters or matching base translations. Supported extra language tags are `de`, `es`, `fr`, `ja`, `ko`, `pt`, `ru` and `th`. Regional variants such as `pt-BR` use the primary language. Unknown languages, missing translations and named-item searches keep the English link alone. The server cannot check caller-supplied translations against the website. Leave out uncertain translations.
+
+Language preferences stay local to the plan. A cached review can override them without sending another market search. Pass `{"link_locale":{"language":"en"}}` to return only English links. When sharing a guide, check item and alternative links in the signed-in trade UI. A successful decode alone cannot confirm a live listing.
+
 If the connection times out, check `live.tradeRun` and review that run before doing anything else. Never automatically repeat a search. `busy` means the current batch is running. For `review_previous_run`, collect the last run before starting another. For `login_required`, sign in within PoB. For `missing_league`, load an imported build. Keep the same live revision throughout the search and review.
 
 **Disable or remove.** Stop the server, close PoB2 and run `pob2-mcp install-live` without `--trade` to keep only the live build bridge, or `pob2-mcp remove-live` to restore the original module. Remove the corresponding client flags and restart both programs. Plans and cached listings in `PobMcp/market` remain local and may be deleted with the server stopped.

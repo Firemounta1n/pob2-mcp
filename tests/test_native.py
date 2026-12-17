@@ -19,6 +19,7 @@ from pob2_mcp.market import Market
 from pob2_mcp.profiles import ProfileSource, evaluate
 from pob2_mcp.restore import CORE, TRADE, Recovery
 from pob2_mcp.runtime import PACKAGE, Runtime
+from pob2_mcp.trade_links import TradeLocale
 from pob2_mcp.worker import run
 
 
@@ -466,13 +467,15 @@ class NativeTests(unittest.TestCase):
                     {"slot": s, "weights": [{"stat": "Life", "weightMult": 1}], "required": []}
                     for s in ("Ring 1", "Ring 2")
                 ]
-                plan = api.prepare(base, jobs, "div", 3)
+                locale = TradeLocale(language="fr", bases={"Iron Ring": "Bague en fer"})
+                plan = api.prepare(base, jobs, "div", 3, link_locale=locale)
                 self.assertEqual(plan["pages"], 2)
                 for invalid in [0, 11, True, 1.5]:
                     with self.assertRaisesRegex(ValueError, "pages"):
                         api.prepare(base, jobs, "div", 3, pages=invalid)
                 self.assertFalse(plan["submitted"])
                 self.assertTrue(plan["queries"]["Ring 1"]["weights"])
+                self.assertIn("tradeUrl", plan["queries"]["Ring 1"])
                 sent = api.start(plan["plan_id"])
                 self.assertTrue(sent.get("submitted"), sent)
                 self.assertTrue(api.start(plan["plan_id"])["repeated"])
@@ -480,16 +483,27 @@ class NativeTests(unittest.TestCase):
                 self.assertEqual(result["state"], "complete", result)
                 self.assertEqual(result["checked"], 3)
                 self.assertEqual(result["tradeUrlKind"], "filtered_search")
+                self.assertEqual(
+                    result["searchUrls"]["Ring 1"]["tradeUrl"], plan["queries"]["Ring 1"]["tradeUrl"]
+                )
                 offers = result["bestPairs"][0]["offers"]
                 self.assertEqual(len(offers), 2)
                 for offer in offers:
+                    localized = offer["localizedTradeUrl"]
+                    self.assertTrue(localized.startswith("https://fr.pathofexile.com/trade2/"))
+                    encoded = localized.rsplit("/", 1)[1]
+                    local = json.loads(gzip.decompress(base64.urlsafe_b64decode(encoded + "===")))
                     prefix, payload = offer["tradeUrl"].rsplit("/", 1)
                     self.assertEqual(
                         prefix, "https://www.pathofexile.com/trade2/search/poe2/Test%20League"
                     )
-                    body = gzip.decompress(base64.urlsafe_b64decode(payload))
+                    self.assertNotIn("=", payload)
+                    body = gzip.decompress(
+                        base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
+                    )
                     self.assertNotIn(b"DO_NOT_INCLUDE", body)
                     query = json.loads(body)
+                    self.assertEqual(local, dict(query, type="Bague en fer"))
                     self.assertEqual(query["type"], "Iron Ring")
                     self.assertEqual(
                         query["filters"]["type_filters"]["filters"]["ilvl"], {"min": 35, "max": 35}
@@ -503,7 +517,15 @@ class NativeTests(unittest.TestCase):
                     result["bestSingles"][0]["offers"][0]["tradeUrl"], offers[0]["tradeUrl"]
                 )
                 self.assertEqual(temp.live()["hero"]["trade"], "ready")
-                cheaper = api.review(sent["run_id"], pair=["Ring 1", "Ring 2"], budget=1)
+                cheaper = api.review(
+                    sent["run_id"],
+                    pair=["Ring 1", "Ring 2"],
+                    budget=1,
+                    link_locale=TradeLocale(language="en"),
+                )
+                reviewed = cheaper["bestSingles"][0]["offers"][0]
+                self.assertNotIn("localizedTradeUrl", reviewed)
+                self.assertEqual(reviewed["tradeUrl"], offers[0]["tradeUrl"])
                 self.assertEqual(cheaper["checked"], 2)
                 self.assertEqual(cheaper["bestPairs"], [])
                 self.assertGreater(result["bestPairs"][0]["changes"]["Life"], 0)

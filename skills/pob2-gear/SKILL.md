@@ -36,6 +36,8 @@ Use a current budget and currency. Examples and old purchases do not authorize a
 
 Both planners accept `pages` from 1 to 10 per slot, with up to 10 items per page. The default is 2. Verify `live.maxTradePages` for a deeper search. Only call `pob_trade_search` on an explicit market request. Poll `pob_trade_review` by run ID for pending results. Never automatically resubmit a timed-out search. For two replacements pass both slots in `pair` with one shared budget. Review exclusions, missing modifiers and fees. Keep currencies separate unless a conversion was verified.
 
+Use English PoB base names for searches in every language. Link to each item's `offers[].tradeUrl` and the original alternatives in `searchUrls[slot].tradeUrl`. Preserve the exact URLs returned by the server, including the host. For an extra localized link, pass `link_locale` to a planner or cached review with a language tag and verified English-to-local `bases`. Keep the English link alongside `localizedTradeUrl`. If the translation is unknown, use English alone. Distinguish a decoded link from a search checked on the actual site.
+
 If Live stops responding after an update, inspect `pob_status.autoRestore`. A restored bridge may require a PoB restart. Preserve unsaved changes. Report the reason for a blocked restore and leave unknown modules intact.
 
 Lead with the recommended change or the case for saving the currency. Give the cost, before and after values, trade-offs and remaining budget. Show each item's filtered link and the time of the check. Cached listings may have sold or changed price. Do not buy, reserve or contact sellers.
