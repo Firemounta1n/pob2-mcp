@@ -2,7 +2,7 @@
 
 A local [Model Context Protocol](https://modelcontextprotocol.io/) server for [Path of Building Community for Path of Exile 2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2). Ask an MCP client to inspect a build, compare passive or equipment changes using PoB's own calculations, and save a separate variant.
 
-**Target** · 64-bit Windows, Python 3.12+, portable PoB2 **0.26.0**. Use a trusted installation with a writable `Builds` folder. You supply PoB2. Standalone calculations work offline. Optional [trade search](#trade-search-through-pob) uses your signed-in PoB session.
+**Target** · 64-bit Windows, Python 3.12+, installed or portable PoB2 **0.26.0**. You supply a trusted installation. Standalone calculations work offline. Optional [trade search](#trade-search-through-pob) uses your signed-in PoB session.
 
 [Set up with AI](#set-up-with-ai) · [Manual setup](#quick-start)
 
@@ -46,6 +46,8 @@ pob2-mcp doctor
 
 Running `setup` without a path offers candidate directories. It stores only the chosen location in `%LOCALAPPDATA%\pob2-mcp\home.txt` and prints a client configuration. An explicit `--home` takes precedence over `POB2_HOME` and the saved location.
 
+For a Windows installation, set `--home` to the directory containing the executable. When `installed.cfg` is present the default build folder is `Documents\Path of Building (PoE2)\Builds` under your home directory. Portable installations use `Builds` beside the executable. For redirected Documents or a custom folder, pass `--builds` to both setup and serve. The printed client configuration includes this argument. Check the resolved directory with `doctor`. Live open also checks the directory configured in PoB.
+
 Register this stdio server in your MCP client and reconnect. If the client cannot find the executable, use its absolute path from `Get-Command pob2-mcp`.
 
 ```json
@@ -70,12 +72,15 @@ Start with a read-only request such as *List my PoB2 builds. For the one I choos
 | `serve --live` | Also inspect the currently open build including unsaved edits. Requires the bridge below. |
 | `serve --live --allow-write` | Also preview, edit, switch tabs, undo, open and save in PoB2. |
 | `serve --live --trade` | Prepare weights, search through PoB and simulate listings. Build edits stay disabled. |
+| `serve --character` | Inspect and simulate the last character cached by PoB. No account request. |
+| `serve --live --trade --character` | Also refresh that character through PoB and use the cache as a trade baseline. |
+| `serve --check-updates` | Enable a manual version check against the official GitHub release and master manifest. |
 
 Write tools are absent from the default catalog. Enable them only for a trusted client. Use your client's approval controls for individual changes.
 
 ### Standalone
 
-The server reads XML metadata directly and runs the installed Lua engine in a child process for calculations. It stubs rendering and input. No changes to the installation are needed for Standalone. Build names refer to XML files directly inside the portable `Builds` folder. Supply names from `pob_builds` without extensions.
+The server reads XML metadata directly and runs the installed Lua engine in a child process for calculations. It stubs rendering and input. No changes to the installation are needed for Standalone. Supply names from `pob_builds` without extensions. Only XML files directly in the selected directory are listed.
 
 | Tool | Purpose |
 | --- | --- |
@@ -102,6 +107,22 @@ For example, pass these arguments to `pob_compare` after replacing the example n
 
 These scenarios model two assumptions. Check whether the character can inflict shock and sustain it. Damage may describe only one skill part. Inspect resource reservations, attributes and passive point costs before relying on a ranking.
 
+### Character cache and build constraints
+
+With `--character`, call `pob_character` without arguments to inspect skills and the cache timestamp. It reads `poe_api_response.json` from the PoB directory. A character list or incomplete response cannot be simulated. The worker imports passives, recalculates equipment permissions, imports gear and checks the primary slots. It runs in a separate process and leaves the editor and saved files alone.
+
+For stats, supply a unique enabled gem name in `skill` or a one-based `group` from the response. For example, use `{"section":"stats","group":2,"rules":{}}` if the intended skill is in group 2. Pass a saved name in `compare_saved` to check the saved level, league and differences in equipped item text. This comparison does not check the tree or combat configuration. To test changes separately, pass the returned `sha256` and a [change batch](#change-batches). Reinspect after a cache change. The local export may be older than the character in game and does not include unsaved editor changes.
+
+With Live, Trade and Character enabled, `pob_character_refresh` takes the current live token and asks PoB to refresh its usual cache. It requires a matching character and league in the cache or character list and the open build's last import. This replaces the local API response, even with build edits disabled. Only request a refresh explicitly. Inspect `pob_status.live.characterRefresh` until the matching request completes. If it fails or remains unconfirmed, check the cache before deciding what to do. Never automatically resubmit.
+
+Use `rules` with `pob_character`, `pob_calculate`, either trade planner or `pob_trade_review`. Omitting the argument preserves the previous checks. An empty object enables all four resistance caps using PoB's per-scenario deficits, attribute requirements and resource checks.
+
+- `resists` maps Fire, Cold, Lightning and Chaos to `"cap"`, `"ignore"` or a minimum uncapped value. Chaos Inoculation exempts chaos resistance. Losing it during a simulation is flagged. One life alone never implies immunity.
+- `mana` and `spirit` accept `"auto"`, `"required"` or `"ignore"`. Zero pools are valid in auto mode. Negative unreserved values need investigation. Use `"life":"one"` to require one life.
+- `minimums` sets final numerical thresholds such as `{"EnergyShield":5000}`. Trade planner `minimums` outside `rules` are individual item filters instead. Review returns `baselineFlags` and `excludedByReason`. A rule override applies only to that review.
+
+See the optional [gear review skill](skills/pob2-gear/SKILL.md) for a client workflow.
+
 ### Optional Live bridge
 
 Close PoB2 before installing or removing the module. Use a separate portable copy if the installation already has a modified `Modules/Main.lua`.
@@ -124,14 +145,14 @@ Use a fresh token for each command. On a timeout or stale token, check the actua
 
 The optional [Lua bridge](src/pob2_mcp/market.lua) ships with the server. Installing it patches only `Modules/Main.lua`. Stock Trader files stay in place. The MCP client starts the server over stdio. PoB handles sign-in, market requests and rate limiting. Leave the Trader window closed. There is no CLI switch to enable for each search.
 
-**Install or upgrade.** Complete Quick start above. If you already have 0.1.0 or 0.2.0, stop the MCP server, close PoB2 and run these commands from the cloned repository.
+**Install or upgrade.** Complete Quick start above. For an existing installation, stop the MCP server, close PoB2 and run these commands from the cloned repository.
 
 ```powershell
 git pull --ff-only
 uv tool install . --python 3.13 --force
 ```
 
-With PoB2 closed, run the following for either a fresh installation or an upgrade. The installer recognizes the original module and the 0.1.0 and 0.2.0 bridges with intact backups. If it reports an unknown modification, use a clean portable installation.
+With PoB2 closed, run the following for either a fresh installation or an upgrade. The installer recognizes the original module and previous bridges through 0.2.1 with intact backups. If it reports an unknown modification, use a clean portable installation.
 
 ```powershell
 pob2-mcp install-live --trade
@@ -171,6 +192,33 @@ If the connection times out, check `live.tradeRun` and review that run before do
 
 **Disable or remove.** Stop the server, close PoB2 and run `pob2-mcp install-live` without `--trade` to keep only the live build bridge, or `pob2-mcp remove-live` to restore the original module. Remove the corresponding client flags and restart both programs. Plans and cached listings in `PobMcp/market` remain local and may be deleted with the server stopped.
 
+### Custom trade filters
+
+Use `pob_trade_filters` to prepare a price-sorted search for explicit stat ranges. For example, this plan sets a price ceiling of two divines, requires at least 60 maximum life and ranks the simulated results by Life. Inspect the returned query before calling `pob_trade_search`.
+
+```json
+{
+  "filters": {
+    "Ring 1": {
+      "category": "accessory.ring",
+      "stats": {"explicit.stat_3299347043": {"min": 60}}
+    }
+  },
+  "weights": {"Life": 1},
+  "rules": {},
+  "budget": 2,
+  "currency": "div"
+}
+```
+
+Each slot accepts a category, optional `base`, optional `pdps` bounds and 1–30 trade stat IDs with `min`, `max` or both. All of the specified stats must match. PoB owns the authenticated request. The tool accepts no URL, seller or account fields.
+
+Both planners default to the live build. For the cached character, pass `character_sha256` from `pob_character` and the selected `skill` or `group`. The bridge checks the character and league. A changed cache invalidates the plan. To avoid competing requests, disconnect any legacy Trader link before using this bridge.
+
+### Optional update check
+
+Add `--check-updates` to expose `pob_update_status`. Calling it contacts the official PoB2 GitHub repository for release metadata and the master manifest. It sends no build or character data. The local check reports staged operations affecting modified Main or TradeQuery modules. `sameVersionRepair` can explain an Update Ready prompt when the release number is unchanged. The tool never executes the plan or installs updates.
+
 ### Change batches
 
 Pass up to 64 operations. Use the tool schema for the supported config keys and exact types.
@@ -185,7 +233,7 @@ Pass up to 64 operations. Use the tool schema for the supported config keys and 
 
 The bridge exchanges short-lived files under `PobMcp/bridge`. Treat local processes with access to that folder as trusted. The token checks for stale edits. It is not an authentication mechanism. A live save transfers XML locally between PoB and the server. Keep that folder and backups private. Your MCP client may send returned build details to its model provider. Use only builds and installations you trust.
 
-PoB keeps the login credentials. The bridge returns item text and prices and omits seller names and whisper data. Treat listing text as untrusted data. This independent project never sends whispers, purchases items or controls the game. Version 0.2.1 targets the portable Windows release. Other versions, nested build folders and custom build directories are outside the tested scope.
+PoB keeps the login credentials. The bridge returns item text and prices and omits seller names and whisper data. Treat listing text as untrusted data. This independent project never sends whispers, purchases items or controls the game. Other PoB versions, nested build directories and linked folders are outside the tested scope.
 
 ## Development
 
