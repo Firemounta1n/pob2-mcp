@@ -3,6 +3,7 @@ local market = {}
 do
 local json=require("dkjson")
 local batch
+local refresh
 
 -- Export only calculation sections. ItemsTab:Save normally reparses every live
 -- item. Give it a proxy with separate rune display fields instead.
@@ -30,12 +31,66 @@ function market.export(b)
 end
 
 function market.status(b)
+    market.refreshState()
+    if refresh and refresh.state=="pending" then return "busy" end
     if batch and batch.state=="pending" then return "busy" end
     if batch and batch.state=="complete" and not batch.collected then return "review_previous_run" end
     if not b.importTab.lastLeague or b.importTab.lastLeague=="" then return "missing_league" end
     if not (main.api and main.api.authToken) then return "login_required" end
     if b.itemsTab.tradeQuery.gearLinked then return "legacy_link_active" end
     return "ready"
+end
+
+local function cached()
+    local file=io.open("./poe_api_response.json","rb")
+    if not file then return end
+    local raw=file:read(16777217)
+    file:close()
+    if raw and #raw<=16777216 then return raw end
+end
+
+function market.refreshState()
+    if refresh and refresh.state=="pending" and os.time()-refresh.started>90 then
+        refresh.state="unconfirmed"
+    end
+    return refresh
+end
+
+-- This runs on the main frame stack. Only PoB performs the authenticated
+-- request and writes its usual cache. Never import into the open build.
+function market.refresh(b,id)
+    local status=market.status(b)
+    if status~="ready" then return {error=status} end
+    local hash,league=b.importTab.lastCharacterHash,b.importTab.lastLeague
+    if not hash then return {error="missing_character"} end
+    local doc=json.decode(cached() or "{}")
+    local name
+    if type(doc)=="table" then
+        for _,ch in ipairs(doc.characters or {doc.character}) do
+            if ch.realm=="poe2" and ch.league==league and type(ch.name)=="string"
+                and common.sha1(ch.name)==hash then name=ch.name end
+        end
+    end
+    if not name or name:find("[/%c\\?#]") then return {error="wrong_character"} end
+    local job={id=id,state="pending",started=os.time()}
+    refresh=job
+    local function finish(body,err)
+        if refresh~=job or job.state~="pending" then return end
+        job.state="failed"
+        if err or type(body)~="string" or #body>16777216 then return end
+        local data=json.decode(body)
+        local ch=type(data)=="table" and data.character
+        local raw=cached()
+        if not (ch and ch.realm=="poe2" and ch.league==league and ch.name==name
+                and ch.equipment and ch.passives and ch.skills and raw
+                and raw:gsub("\r\n","\n")==body:gsub("\r\n","\n")) then return end
+        local current=main.mode=="BUILD" and main.modes.BUILD
+        if current~=b or current.importTab.lastCharacterHash~=hash then return end
+        job.state="complete"
+    end
+    local ok=pcall(main.api.DownloadCharacter,main.api,"poe2",name,finish)
+    if not ok then job.state="failed" end
+    return job
 end
 
 function market.lastRun()
@@ -122,8 +177,13 @@ function market.start(b,q)
         local query=parsed.query
         local price=query.filters.trade_filters.filters.price
         assert(price.max==q.limit and price.option==q.currency and query.status.option=="securable")
-        assert(query.stats[1].type=="weight" and #query.stats[1].filters>0)
-        assert(parsed.sort["statgroup.0"]=="desc")
+        if job.custom then
+            assert(parsed.sort.price=="asc" and query.stats[1].type=="and")
+            assert(#query.stats[1].filters>0 and #query.stats[1].filters<=30)
+        else
+            assert(query.stats[1].type=="weight" and #query.stats[1].filters>0)
+            assert(parsed.sort["statgroup.0"]=="desc")
+        end
     end
     -- Share PoB's rate limiter with the manual UI but keep the job queues separate.
     local queue=new("TradeQueryRequests"):TradeQueryRequests(b.itemsTab.tradeQuery.tradeQueryRequests.rateLimiter)

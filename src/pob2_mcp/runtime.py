@@ -20,6 +20,11 @@ ORIGINALS = {
     "7ee33ef0aa97aedf5a953641ce29622abefe94f9329a4392c8b8d2e61cabe5e5",
 }
 PREVIOUS = {
+    # 0.2.1, with and without Trade, for both stock line endings.
+    "be95ae8addebe53f994a5c7ae1f263ccca2e286919ff082d1fba74f754a6f27f",
+    "f319694d5f05ab02cde04136f694820745ec274a3be501b5354d1b922c9a807b",
+    "e388fec6f892e7739126b738d70995907245ec8531b5b5ff56cb5b0dc0608870",
+    "8a2cc07a875f40db4e26e2ee7df099d6ba19e6cddcc69f76093180b7935840ed",
     "d8670f370195b0db212656cd076dc4b907c2361b370354dcf4bfe53cd1db61e8",
     # 0.2.0 without / with Trader, for both stock line endings.
     "8e92a8a28754e13904163e1f9e522a7b5dc6f1d5611e428795f02fb9cd3308e9",
@@ -44,9 +49,13 @@ def patch(source, trade=False):
 
 
 class Runtime:
-    def __init__(self, home):
+    def __init__(self, home, builds=None):
         self.home = Path(home).resolve()
-        self.builds = self.home / "Builds"
+        if builds is None and (self.home / "installed.cfg").is_file():
+            builds = Path.home() / "Documents" / "Path of Building (PoE2)" / "Builds"
+        self.builds = Path(builds).absolute() if builds is not None else self.home / "Builds"
+        if self.builds.is_symlink() or self.builds.is_junction():
+            raise ValueError("Linked build directories are unsupported.")
         self.main = self.home / "Modules/Main.lua"
         self.root = self.home / "PobMcp"
         self.bridge = self.root / "bridge"
@@ -103,7 +112,7 @@ class Runtime:
     def worker(self, payload):
         if self.version != VERSION or os.name != "nt" or sys.maxsize < 2**32:
             raise RuntimeError(
-                f"Native calculations require 64-bit Windows and portable PoB2 {VERSION}."
+                f"Native calculations require 64-bit Windows and PoB2 {VERSION}."
             )
         try:
             proc = subprocess.run(

@@ -243,6 +243,7 @@ local function snapshot(b, id)
     h.token,h.undo,h.redo,h.bridgeVersion = session.token,#session.undo,#session.redo,2
     h.hasFile = not not b.dbFileName
     if market then h.trade,h.tradeRun=market.status(b),market.lastRun() end
+    if market then h.characterRefresh=market.refreshState() end
     return data
 end
 
@@ -258,6 +259,11 @@ local function run(app, b, q, id)
     check(session.token and q.token==session.token and session.key==identity(b), "stale")
     if q.mode == "nodes" then return searchNodes(b,q) end
     if market then
+        if q.mode=="character_refresh" then return market.refresh(b,id) end
+        if q.mode=="character_match" then
+            check(q.hash and q.hash==b.importTab.lastCharacterHash, "wrong_character")
+            return {matched=true}
+        end
         if q.mode=="trade_export" then return market.export(b) end
         if q.mode=="trade_start" then return market.start(b,q) end
         if q.mode=="trade_results" then return market.results(q.id) end
@@ -278,7 +284,12 @@ local function run(app, b, q, id)
     elseif q.mode == "open" then
         check(not b.unsaved, "unsaved")
         check(type(q.name)=="string" and #q.name<=240 and not q.name:find('[\\/:*?"<>|%c]'), "bad_title")
-        local file = base .. "/Builds/" .. q.name .. ".xml"
+        local dir = base .. "/Builds/"
+        if q.external then
+            dir = check(app.buildPath, "bad_build_folder"):gsub("\\", "/"):gsub("/+$", "") .. "/"
+            check(common.sha1(dir:lower())==q.external, "bad_build_folder")
+        end
+        local file = dir .. q.name .. ".xml"
         local f = check(io.open(file,"rb"), "bad_file")
         local body = f:read("*a")
         f:close()
