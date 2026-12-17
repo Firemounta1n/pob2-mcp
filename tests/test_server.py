@@ -103,7 +103,9 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(offline), 6)
         tools = await create(self.runtime, live=True, trade=True).list_tools()
         names = {t.name: t.annotations for t in tools}
-        self.assertEqual(len(names), 9)
+        self.assertEqual(len(names), 10)
+        self.assertTrue(names["pob_trade_filters"].readOnlyHint)
+        self.assertNotIn("pob_character_refresh", names)
         self.assertNotIn("pob_edit", names)
         self.assertTrue(names["pob_trade_weights"].readOnlyHint)
         self.assertTrue(names["pob_trade_review"].readOnlyHint)

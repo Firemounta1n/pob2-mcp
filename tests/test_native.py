@@ -11,10 +11,51 @@ from pathlib import Path
 
 from test_server import XML
 
+from pob2_mcp.character import inspect_character
+from pob2_mcp.checks import Rules
 from pob2_mcp.files import sha
+from pob2_mcp.filters import SlotFilter
 from pob2_mcp.market import Market
 from pob2_mcp.runtime import PACKAGE, Runtime
 from pob2_mcp.worker import run
+
+
+def character():
+    return {
+        "name": "Fixture",
+        "level": 40,
+        "class": "Witch",
+        "league": "Test League",
+        "realm": "poe2",
+        "jewels": [],
+        "passives": {
+            "hashes": [],
+            "specialisations": {},
+            "skill_overrides": {},
+            "jewel_data": {},
+            "quest_stats": {},
+        },
+        "skills": [
+            {"typeLine": "Spark", "name": "", "properties": [], "socketedItems": [], "support": False}
+        ],
+        "equipment": [
+            {
+                "inventoryId": "Ring",
+                "id": "test-item",
+                "rarity": "Rare",
+                "ilvl": 35,
+                "name": "Test Band",
+                "typeLine": "Iron Ring",
+                "baseType": "Iron Ring",
+                "identified": True,
+                "explicitMods": ["+10 to maximum Life"],
+                "properties": [],
+                "frameType": 2,
+                "sockets": [],
+                "socketedItems": [],
+            }
+        ],
+    }
 
 
 def frames(real, temp, market=False):
@@ -79,14 +120,27 @@ if opts.market then
     end
     assert(polling)
     app.main.modes.BUILD.importTab.lastLeague="Test League"
+    app.main.modes.BUILD.importTab.lastCharacterHash=common.sha1("Fixture")
     app.main.api={authToken="fixture",ValidateAuth=function(_,callback) callback(true,false) end}
+    function app.main.api:DownloadCharacter(realm,name,callback)
+        assert(realm=="poe2" and name=="Fixture" and not coroutine.running())
+        local f=assert(io.open("./poe_api_response.json","rb"))
+        local raw=f:read("*a")
+        f:close()
+        callback(raw)
+    end
     local calls=0
     -- Keep PoB's request queue, rate limiter, search and item parser intact.
     function app:DownloadPage(url,cb,options)
         local response
         if options.body then
             local query=json.decode(options.body)
-            assert(query.sort["statgroup.0"]=="desc")
+            if query.sort.price then
+                assert(query.sort.price=="asc" and query.query.stats[1].type=="and")
+                assert(query.query.filters.trade_filters.filters.price.max==3)
+            else
+                assert(query.sort["statgroup.0"]=="desc")
+            end
             assert(#query.query.stats[1].filters>0)
             calls=calls+1
             assert(calls<=2)
@@ -174,6 +228,65 @@ class NativeTests(unittest.TestCase):
             self.assertEqual(temp.install(remove=True), "original")
             self.assertEqual(temp.main.read_bytes(), original)
             temp.backup.unlink()
+
+    def test_character_and_custom_filters(self):
+        temp = self.temp
+        temp.main.parent.mkdir()
+        temp.main.write_bytes(self.real.main.read_bytes())
+        self.assertEqual(temp.install(trade=True), "installed-trade")
+        cache = temp.home / "poe_api_response.json"
+        fixture = character()
+        cache.write_bytes(json.dumps({"character": fixture}).encode())
+        imported = inspect_character(temp, skill="Spark")
+        self.assertEqual(imported["hero"]["skill"], "Spark")
+        self.assertEqual(imported["equipment"]["Ring 1"]["name"], "Test Band, Iron Ring")
+        with ThreadPoolExecutor(1) as pool:
+            task = pool.submit(frames, self.real, temp, True)
+            try:
+                api = Market(temp, allow_character=True)
+                base = temp.live(timeout=12)
+                cmd = {"mode": "character_refresh", "token": base["hero"]["token"]}
+                cache.write_bytes(json.dumps({"character": dict(fixture, name="Another")}).encode())
+                with self.assertRaisesRegex(ValueError, "wrong_character"):
+                    temp.live(cmd)
+                cache.write_bytes(json.dumps({"character": fixture}).encode())
+                refreshed = temp.live(cmd)
+                self.assertEqual(refreshed["state"], "complete")
+                self.assertEqual(temp.live()["hero"]["characterRefresh"], refreshed)
+                jobs = [{"slot": "Ring 1", "weights": [{"stat": "Life", "weightMult": 1}]}]
+                filters = {
+                    "Ring 1": SlotFilter(
+                        category="accessory.ring", stats={"explicit.stat_1": {"min": 10}}
+                    )
+                }
+                plan = api.prepare(
+                    base,
+                    jobs,
+                    "div",
+                    3,
+                    filters=filters,
+                    group=1,
+                    character_sha256=imported["sha256"],
+                    rules=Rules(),
+                )
+                self.assertEqual(plan["source"], "character")
+                self.assertFalse(plan["submitted"])
+                self.assertNotIn("Fixture", str(plan))
+                cache.write_bytes(cache.read_bytes() + b" ")
+                with self.assertRaisesRegex(ValueError, "cache changed"):
+                    api.start(plan["plan_id"])
+                cache.write_bytes(json.dumps({"character": fixture}).encode())
+                run = api.start(plan["plan_id"])
+                result = api.review(run["run_id"], wait=5)
+                self.assertEqual(result["source"], "character")
+                self.assertEqual(result["checked"], 1)
+                self.assertIn("MissingColdResist", result["excludedByReason"])
+                self.assertFalse(result["bestSingles"])
+                self.assertEqual(temp.live()["equipment"], base["equipment"])
+                self.assertEqual(temp.live()["hero"]["revision"], base["hero"]["revision"])
+            finally:
+                (temp.bridge / "stop").touch()
+                self.assertEqual(task.result(), b"true")
 
     def test_trader_without_popup(self):
         temp = self.temp
