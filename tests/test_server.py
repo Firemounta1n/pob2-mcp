@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from pob2_mcp.files import build_path, builds, publish, sha, verify
 from pob2_mcp.market import trade_link
 from pob2_mcp.models import Config, Equip
+from pob2_mcp.profiles import ProfileSource, evaluate
 from pob2_mcp.runtime import Runtime, patch
 from pob2_mcp.server import create
 
@@ -84,6 +85,41 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             Config(op="config", values={"unknown": True})
         with self.assertRaises(ValidationError):
             Equip(op="equip", slot="Helmet", id=0, text="invalid")
+
+    async def test_profile_tools_are_opt_in(self):
+        names = {t.name: t for t in await create(self.runtime, profiles=True).list_tools()}
+        for action in ("analyze", "suggest", "compare"):
+            self.assertTrue(names["pob_config_" + action].annotations.readOnlyHint)
+        self.assertNotIn("pob_config_apply", names)
+        copies = create(self.runtime, profiles=True, profile_copies=True, live=True)
+        names = {t.name: t for t in await copies.list_tools()}
+        self.assertFalse(names["pob_config_apply"].annotations.readOnlyHint)
+        self.assertNotIn("pob_edit", names)
+        self.assertNotIn("pob_save_copy", names)
+
+    def test_profile_source_guards(self):
+        for args in (
+            {"source": "live", "name": "Example", "token": "a" * 32},
+            {"source": "character", "sha256": sha(XML)},
+            {"source": "saved", "name": "Example", "group": 0},
+            {"source": "live", "token": "a" * 32, "sha256": sha(XML)},
+        ):
+            with self.assertRaises(ValidationError):
+                ProfileSource(**args)
+        saved = ProfileSource(source="saved", name="Example")
+        with self.assertRaisesRegex(ValueError, "digest"):
+            evaluate(self.runtime, saved, "apply", new_name="Copy")
+        stale = ProfileSource(source="saved", name="Example", sha256="0" * 64)
+        with self.assertRaisesRegex(ValueError, "Source changed"):
+            evaluate(self.runtime, stale, "apply", new_name="Copy")
+        with self.assertRaisesRegex(ValueError, "unused name"):
+            evaluate(self.runtime, stale, "apply", new_name="Example")
+        live = ProfileSource(source="live", token="a" * 32)
+        with self.assertRaisesRegex(ValueError, "requires"):
+            evaluate(self.runtime, live, "compare")
+        with self.assertRaisesRegex(ValueError, "digest"):
+            evaluate(self.runtime, live, "apply", new_name="Copy", live_export=True)
+        self.assertFalse((self.folder / "Copy.xml").exists())
 
     async def test_capabilities(self):
         for writable, live, count in [

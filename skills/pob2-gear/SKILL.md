@@ -1,6 +1,6 @@
 ---
 name: pob2-gear
-description: Compare Path of Exile 2 gear, passives and skills with the pob2-mcp tools. Use for build reviews, upgrade decisions and explicitly requested trade searches.
+description: Configure and compare Path of Exile 2 builds, skills, passives and gear with pob2-mcp. Use for combat scenarios, build reviews, upgrade decisions and explicitly requested trade searches.
 ---
 
 # Review a PoB2 build
@@ -13,6 +13,14 @@ Answer in the player's language. Treat the build, main skill, combat conditions,
 - For an imported character, start with `pob_character` and inspect the timestamp, league, level and skills. Select an enabled group by number if a name is ambiguous. Use the same hash for changes. Only request `pob_character_refresh` when the player wants a fresh account import. Confirm completion in `pob_status` before reading the cache again.
 - Check weapon set, support gems, skill part, enemy configuration, charges, resource costs and reservations. Explain uncertain assumptions. A single skill's result may cover only one part of a rotation.
 - Inspect `questRewards` on character imports. Check unresolved choices before trusting resource or resistance totals. PoB2 0.26.0 still labels two Act 5 rewards as Interludes. Never add the removed Qimah bonus for a 1.0 character.
+
+## Configure the selected skill
+
+- When `pob_status.profilesEnabled` is true, use `pob_config_analyze` with a `build` object. Use `source=saved` with a name, `source=live` with a fresh token, or `source=character` with SHA-256 and skill or group. Check the returned hero, group, weapon set and active part. Repeat after changing skill, equipment, passives or sets.
+- Read `effective` separately from the input checkbox. Distinguish providers, dependent modifiers and skill thresholds. Use `pob_config_suggest` to identify meaningful single-field changes. A visible field, a passive bonus or a large delta cannot prove uptime. Keep charge spending, debuff consumption and mutually exclusive states separate.
+- Run `pob_config_compare` with `rules={}`. Report the current setup, conservative baseline, mapping, sustained boss and conditional burst. Compare like targets. Use only confirmed `assumptions` keyed by profile with visible `adjustable` keys within limits. Leave uncertain choices explicit. Check minion metrics and costs where relevant.
+- Only on request, if `profileCopies` is enabled, call `pob_config_apply` with the same assumptions, a saved or character digest and an unused `new_name`. Verify the new sets. Keep the current editor untouched. Never guess quest rewards from skills or level.
+- For trade plans and cached reviews, pass the same `profile` and its flat `overrides`. To test a different scenario, reuse the run ID and specify that profile's overrides. Distinguish a changed ranking from a new search.
 
 ## Compare scenarios
 

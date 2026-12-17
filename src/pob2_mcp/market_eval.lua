@@ -47,7 +47,15 @@ local function evaluateMarket(b, opts)
         local slot=tab.slots[slotName]
         if not slot or not tab.items[slot.selItemId] then return {error="empty_slot"} end
     end
-    if opts.skill or opts.group then
+    local plan
+    if opts.profile then
+        local err=selectSkill(b,opts)
+        if err then return {error=err} end
+        local _,index=fields(b)
+        plan,err=profilePlan(index,opts.profile,opts.overrides)
+        if not plan then return {error=err} end
+        configure(b,plan.settings)
+    elseif opts.skill or opts.group then
         local selected
         for i,group in ipairs(b.skillsTab.socketGroupList) do
             local gem=group.gemList[1]
@@ -64,11 +72,14 @@ local function evaluateMarket(b, opts)
         b.configTab.input.bannerPlanted=false
         b.configTab:BuildModList()
     end
-    b.buildFlag=true
-    frame()
+    if not plan or opts.noBanner then
+        b.buildFlag=true
+        frame()
+    end
     local h=heroSnapshot(b)
+    if plan then h.hero.profile=plan end
     if opts.group and h.hero.group~=opts.group then return {error="wrong_skill_group"} end
-    if opts.skill and not opts.group and h.hero.skill~=opts.skill then return {error="wrong_skill_part"} end
+    if not plan and opts.skill and not opts.group and h.hero.skill~=opts.skill then return {error="wrong_skill_part"} end
     local output={hero=h.hero,base=h.stats,queries={},trials={}}
     if opts.jobs then
         local file=io.open("Data/QueryMods.lua","rb")

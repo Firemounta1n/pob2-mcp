@@ -16,6 +16,7 @@ from pob2_mcp.checks import Rules
 from pob2_mcp.files import sha
 from pob2_mcp.filters import SlotFilter
 from pob2_mcp.market import Market
+from pob2_mcp.profiles import ProfileSource, evaluate
 from pob2_mcp.restore import CORE, TRADE, Recovery
 from pob2_mcp.runtime import PACKAGE, Runtime
 from pob2_mcp.worker import run
@@ -228,6 +229,63 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(batch["rows"][0]["value"], batch["rows"][2]["value"])
         self.assertEqual((self.temp.builds / "Example.xml").read_bytes(), XML)
 
+    def test_profiles_round_trip(self):
+        initial = json.dumps({"character": character()}).encode()
+        cache = self.temp.home / "poe_api_response.json"
+        cache.write_bytes(initial)
+        build = ProfileSource(source="character", sha256=sha(initial), skill="Spark")
+        result = evaluate(
+            self.temp,
+            build,
+            "apply",
+            character=True,
+            new_name="Profiles",
+            rules=Rules(),
+            assumptions={"burst": {"conditionEnemyShocked": True}},
+        )
+        self.assertEqual(cache.read_bytes(), initial)
+        self.assertFalse(result["copy"]["overwritten"])
+        self.assertNotIn("xml", result)
+        plans = result["profiles"]
+        self.assertEqual(plans["mapping"]["enemyIsBoss"], "None")
+        self.assertEqual(plans["boss"]["enemyIsBoss"], "Pinnacle")
+        self.assertNotIn("conditionEnemyShocked", plans["boss"]["settings"])
+        self.assertTrue(plans["burst"]["settings"]["conditionEnemyShocked"])
+        self.assertGreater(
+            plans["burst"]["stats"]["CombinedDPS"], plans["boss"]["stats"]["CombinedDPS"]
+        )
+        saved = ProfileSource(source="saved", name="Profiles", group=result["hero"]["group"])
+        data = evaluate(self.temp, saved, "analyze")
+        self.assertEqual(data["hero"]["skill"], "Spark")
+        self.assertEqual(data["current"], result["current"])
+        self.assertTrue(
+            any(f["var"] == "conditionEnemyShocked" and f["adjustable"] for f in data["fields"])
+        )
+        self.assertFalse(any(f["var"].startswith("quest") for f in data["fields"]))
+        suggestions = evaluate(self.temp, saved, "suggest")
+        self.assertTrue(any(p["var"] == "conditionEnemyShocked" for p in suggestions["probes"]))
+        with self.assertRaisesRegex(ValueError, "invalid_profile_assumption"):
+            evaluate(self.temp, saved, "compare", assumptions={"mapping": {"questFake": True}})
+        with self.assertRaisesRegex(ValueError, "inactive_skill"):
+            evaluate(self.temp, ProfileSource(source="saved", name="Profiles", group=9999), "compare")
+
+    def test_profile_selection_and_minion_metrics(self):
+        fixture = character()
+        fixture["skills"][0]["typeLine"] = "Skeletal Warrior"
+        cache = self.temp.home / "poe_api_response.json"
+        cache.write_bytes(json.dumps({"character": fixture}).encode())
+        build = ProfileSource(
+            source="character", sha256=sha(cache.read_bytes()), skill="Skeletal Warrior"
+        )
+        result = evaluate(self.temp, build, "compare", character=True)
+        self.assertEqual(result["hero"]["gem"], build.skill)
+        self.assertIn("Minion.Life", result["profiles"]["baseline"]["stats"])
+        fixture["skills"] *= 2
+        cache.write_bytes(json.dumps({"character": fixture}).encode())
+        build.sha256 = sha(cache.read_bytes())
+        with self.assertRaisesRegex(ValueError, "ambiguous_skill"):
+            evaluate(self.temp, build, "analyze", character=True)
+
     def test_stock_line_endings(self):
         temp = self.temp
         temp.main.parent.mkdir()
@@ -346,6 +404,7 @@ class NativeTests(unittest.TestCase):
                     filters=filters,
                     pages=10,
                     group=1,
+                    profile="mapping",
                     character_sha256=imported["sha256"],
                     rules=Rules(),
                 )
@@ -360,6 +419,7 @@ class NativeTests(unittest.TestCase):
                 run = api.start(plan["plan_id"])
                 result = api.review(run["run_id"], wait=25)
                 self.assertEqual(result["source"], "character")
+                self.assertEqual(result["hero"]["profile"]["settings"]["enemyIsBoss"], "None")
                 self.assertEqual(result["checked"], 100)
                 self.assertIn("MissingColdResist", result["excludedByReason"])
                 self.assertFalse(result["bestSingles"])

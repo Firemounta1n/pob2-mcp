@@ -49,8 +49,12 @@ def main():
         help="Restore a previously installed Live bridge after verified PoB updates",
     )
     parser.add_argument("--trade", action="store_true", help="Opt into PoB-native item searches")
+    parser.add_argument("--profiles", action="store_true", help="Analyze and compare combat profiles")
+    parser.add_argument("--profile-copies", action="store_true", help="Allow new profile XML copies")
     parser.add_argument("--allow-write", action="store_true", help="Register editing and saving tools")
     args = parser.parse_args()
+    if args.profile_copies and not args.profiles:
+        parser.error("--profile-copies requires --profiles.")
     if args.auto_restore and (args.command != "serve" or not args.live):
         parser.error("--auto-restore requires serve --live.")
     settings = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "pob2-mcp" / "home.txt"
@@ -97,6 +101,8 @@ def main():
                 trade=args.trade,
                 character=args.character,
                 updates=args.check_updates,
+                profiles=args.profiles,
+                profile_copies=args.profile_copies,
             ).run(transport="stdio")
             return
         if args.command == "setup":

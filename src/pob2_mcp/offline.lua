@@ -58,6 +58,7 @@ local function evaluate(changes)
             frame()
         end
     end
+    if request.profiles then return evaluateProfiles(b,request.profiles) end
     if request.market then return evaluateMarket(b,request.market) end
     local stats = b.calcsTab.mainOutput
     local before = {ChaosInoculation=stats.ChaosInoculation,

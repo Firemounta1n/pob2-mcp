@@ -14,6 +14,7 @@ from .files import build_path, builds, publish, sha, verify
 from .filters import SlotFilter
 from .market import Market
 from .models import Change, Digest, Edit, Index, Name, Sets, Token
+from .profiles import Overrides, Profile, register_profiles
 from .runtime import Runtime
 
 READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
@@ -39,7 +40,15 @@ def summary(data):
 
 
 def create(
-    runtime: Runtime, writable=False, live=False, trade=False, *, character=False, updates=False
+    runtime: Runtime,
+    writable=False,
+    live=False,
+    trade=False,
+    *,
+    character=False,
+    updates=False,
+    profiles=False,
+    profile_copies=False,
 ):
     server = FastMCP(
         "pob2-mcp",
@@ -63,6 +72,8 @@ def create(
             "liveEnabled": live,
             "tradeEnabled": trade and live,
             "writable": writable,
+            "profilesEnabled": profiles,
+            "profileCopies": profiles and (profile_copies or writable),
         }
         if runtime.recovery is not None:
             result["autoRestore"] = runtime.recovery
@@ -202,8 +213,18 @@ def create(
                 result["flags"] = violations(data["stats"], rules, data.get("before"))
             return result
 
+    if profiles:
+        register_profiles(
+            server,
+            runtime,
+            READ,
+            LOCAL,
+            character=character,
+            live_export=live and trade,
+            copies=profile_copies or writable,
+        )
     if trade and live:
-        register_market(server, Market(runtime, allow_character=character))
+        register_market(server, Market(runtime, allow_character=character), profiles)
     if not writable:
         return server
 
@@ -288,7 +309,14 @@ Pages = Annotated[
 ]
 
 
-def register_market(server, market):
+def register_market(server, market, profiles):
+    def scenario(profile, overrides):
+        if profile and not profiles:
+            raise ValueError("Enable --profiles to select a combat profile.")
+        if overrides and not profile:
+            raise ValueError("Pass a profile with scenario overrides.")
+        return {"profile": profile, "overrides": overrides}
+
     if market.allow_character:
 
         @server.tool(
@@ -316,6 +344,8 @@ def register_market(server, market):
         character_sha256: Digest | None = None,
         rules: Rules | None = None,
         pages: Pages = 2,
+        profile: Profile | None = None,
+        overrides: Overrides | None = None,
     ) -> dict[str, Any]:
         """Prepare per-slot stat ranges, base, category and optional physical DPS bounds.
         Search is price-ascending. Weights rank the simulated results. No market request.
@@ -337,6 +367,7 @@ def register_market(server, market):
             pages=pages,
             rules=rules,
             filters=filters,
+            **scenario(profile, overrides),
         )
 
     @server.tool(annotations=READ)
@@ -351,6 +382,8 @@ def register_market(server, market):
         character_sha256: Digest | None = None,
         rules: Rules | None = None,
         pages: Pages = 2,
+        profile: Profile | None = None,
+        overrides: Overrides | None = None,
     ) -> dict[str, Any]:
         """Prepare Find Best filters from the open build or an explicit character_sha256. No market request.
         Use equipped PoB slot names, numeric stats such as Life or CombinedDPS and optional
@@ -376,6 +409,7 @@ def register_market(server, market):
             character_sha256=character_sha256,
             pages=pages,
             rules=rules,
+            **scenario(profile, overrides),
         )
 
     @server.tool(
@@ -405,10 +439,18 @@ def register_market(server, market):
         budget: Positive | None = None,
         top: Annotated[int, Field(ge=1, le=10)] = 5,
         rules: Rules | None = None,
+        profile: Profile | None = None,
+        overrides: Overrides | None = None,
     ) -> dict[str, Any]:
         """Review cached results and optional pairs under one budget. Show each offer's tradeUrl.
         Links are filtered searches. Check name, current price and mods before trading.
         """
         return await asyncio.to_thread(
-            market.review, run_id, pair=pair, budget=budget, top=top, rules=rules
+            market.review,
+            run_id,
+            pair=pair,
+            budget=budget,
+            top=top,
+            rules=rules,
+            **scenario(profile, overrides),
         )

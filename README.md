@@ -73,6 +73,8 @@ Start with a read-only request such as *List my PoB2 builds. For the one I choos
 | `serve --live --allow-write` | Also preview, edit, switch tabs, undo, open and save in PoB2. |
 | `serve --live --trade` | Prepare weights, search through PoB and simulate listings. Build edits stay disabled. |
 | `serve --character` | Inspect and simulate the last character cached by PoB. No account request. |
+| `serve --profiles` | Inspect, suggest and compare combat configurations in an isolated worker. |
+| `serve --profiles --profile-copies` | Also save verified profiles to a new XML. Existing builds and the editor remain untouched. |
 | `serve --live --trade --character` | Also refresh that character through PoB and use the cache as a trade baseline. |
 | `serve --check-updates` | Enable a manual version check against the official GitHub release and master manifest. |
 
@@ -106,6 +108,35 @@ For example, pass these arguments to `pob_compare` after replacing the example n
 ```
 
 These scenarios model two assumptions. Check whether the character can inflict shock and sustain it. Damage may describe only one skill part. Inspect resource reservations, attributes and passive point costs before relying on a ranking.
+
+### Combat configurations
+
+With `--profiles`, use the same `build` object across these tools. Choose a saved name, a character digest and skill with `--character`, or a fresh editor token with `--live --trade`. Live inspection uses the bridge's local export without sending a trade request. The active group is the default for saved and live builds. Select another enabled group by its one-based number or unambiguous skill name.
+
+1. `pob_config_analyze` reports visible PoB options, the selected skill, groups, effective conditions and modifier thresholds. A dependent passive or gem shows what benefits from a condition. It does not establish uptime.
+2. `pob_config_suggest` measures independent changes against baseline, including supported counter limits and breakpoints. Only probes with a measurable change in the tracked stats are listed. Never add their deltas together.
+3. `pob_config_compare` evaluates all four scenarios with optional per-profile assumptions and build rules. For example, when the indicated switch is adjustable, try this request.
+
+```json
+{
+  "build": {"source": "saved", "name": "Example", "group": 1},
+  "assumptions": {"burst": {"conditionEnemyShocked": true}},
+  "rules": {}
+}
+```
+
+4. `pob_config_apply` requires `--profile-copies` or `--allow-write` alongside `--profiles`. Supply the same inputs, a current `build.sha256` and an unused `new_name`. It keeps the original config selected in the new build and reopens the serialized XML in a second worker to check the selected skill, sets and calculations before publishing. Live exports are for inspection only.
+
+| Profile | Assumptions |
+| --- | --- |
+| `baseline` | Original target with managed temporary overrides cleared. Native effects, manual quest choices and custom modifiers remain in force. |
+| `mapping` | Normal target and a recent kill when PoB exposes that condition. |
+| `boss` | Pinnacle target without forcing recent kills. |
+| `burst` | Same target as boss, with at most one supported counter at its PoB limit. Prefers a gain flag over a skill stack. Ties leave the counter unset. |
+
+Review `current`, `settings`, `reasons`, enemy level and any remaining manual inputs. Different targets change the calculation. A peak scenario cannot predict a rotation. Some builds will have identical scenarios. Overrides accept only visible `adjustable` switches and integer counts within the returned `maximum`. Quest choices, custom text and unknown limits cannot be set this way.
+
+With profiles enabled, both trade planners accept a `profile` plus optional flat `overrides` for that profile. A review without a profile keeps the plan settings. To re-evaluate the same cached listings under different conditions, call `pob_trade_review` with the run ID and the new profile and overrides. This does not submit another search or change the original query.
 
 ### Character cache and build constraints
 

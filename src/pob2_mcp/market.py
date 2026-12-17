@@ -156,6 +156,8 @@ class Market:
         rules=None,
         filters=None,
         pages=2,
+        profile=None,
+        overrides=None,
     ):
         h = snapshot["hero"]
         if type(pages) is not int or not 1 <= pages <= 10:
@@ -181,6 +183,8 @@ class Market:
             raise ValueError("Choose a skill or group from pob_character.")
         source = self.source(h, character_sha256)
         params = {"skill": skill, "group": group, "noBanner": no_banner}
+        if profile:
+            params.update(profile=profile, overrides=overrides)
         if filters is None:
             result = self.evaluate(
                 source, jobs=jobs, limit=budget, currency=CURRENCIES[currency], **params
@@ -369,7 +373,18 @@ class Market:
         return base, results, data["hero"]
 
     def review(
-        self, run, *, pair=None, budget=None, top=5, wait=0, metric=None, full=False, rules=None
+        self,
+        run,
+        *,
+        pair=None,
+        budget=None,
+        top=5,
+        wait=0,
+        metric=None,
+        full=False,
+        rules=None,
+        profile=None,
+        overrides=None,
     ):
         plan, data, h = self.read(run, wait)
         if data["state"] != "complete":
@@ -386,7 +401,10 @@ class Market:
         if rules is not None:
             stats.update(EXTRA_STATS)
             stats.update(rules.minimums)
-        base, trials, hero = self.trials(source, plan["params"], groups, sorted(stats))
+        params = plan["params"]
+        if profile:
+            params = dict(params, profile=profile, overrides=overrides)
+        base, trials, hero = self.trials(source, params, groups, sorted(stats))
         rows = []
         links = {}
         for group, trial in zip(groups, trials, strict=True):
