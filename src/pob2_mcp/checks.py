@@ -31,7 +31,14 @@ def violations(stats, rules=None, baseline=None):
     flags = []
     for key in ("Str", "Dex", "Int"):
         req = "Req" + key
-        if stats.get(key, 0) < stats.get(req, 0) or (rules and (key not in stats or req not in stats)):
+        floor = (
+            min(0, baseline[key] - baseline[req])
+            if baseline and key in baseline and req in baseline
+            else 0
+        )
+        if stats.get(key, 0) - stats.get(req, 0) < floor or (
+            rules and (key not in stats or req not in stats)
+        ):
             flags.append(key)
     for pool in ("Mana", "Spirit"):
         mode = getattr(rules, pool.lower(), "auto")
@@ -40,7 +47,12 @@ def violations(stats, rules=None, baseline=None):
         key = pool + "Unreserved"
         if mode == "required" and stats.get(pool, 0) <= 0:
             flags.append(pool)
-        if stats.get(key, 0) < 0 or (rules and key not in stats and stats.get(pool) != 0):
+        floor = (
+            min(0, baseline[key])
+            if mode == "auto" and baseline and key in baseline
+            else 0
+        )
+        if stats.get(key, 0) < floor or (rules and key not in stats and stats.get(pool) != 0):
             flags.append(key)
     if rules is None:
         return flags

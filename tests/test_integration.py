@@ -65,6 +65,22 @@ class ConstraintTests(unittest.TestCase):
         immune = dict(base, ChaosInoculation=True)
         self.assertIn("lost_ChaosInoculation", violations(base, Rules(), immune))
 
+    def test_existing_attribute_and_resource_shortfall(self):
+        base = dict(self.stats, Str=52, ReqStr=55, Dex=144, ReqDex=147, Spirit=100, SpiritUnreserved=-10)
+        # Baseline report flags existing shortfalls when baseline is omitted.
+        self.assertEqual(violations(base), ["Str", "Dex", "SpiritUnreserved"])
+        self.assertEqual(violations(base, Rules()), ["Str", "Dex", "SpiritUnreserved"])
+        # Comparisons preserve unchanged or improved shortfalls.
+        self.assertEqual(violations(dict(base), None, base), [])
+        self.assertEqual(violations(dict(base), Rules(), base), [])
+        improved = dict(base, Str=54, Dex=160, SpiritUnreserved=-5)
+        self.assertEqual(violations(improved, Rules(), base), [])
+        # Worsening an existing shortfall or breaking a met requirement is flagged.
+        worse = dict(base, Str=51, ReqDex=150, Int=5, SpiritUnreserved=-15)
+        self.assertEqual(violations(worse, Rules(), base), ["Str", "Dex", "Int", "SpiritUnreserved"])
+        # Explicit required pool mode still enforces non-negative unreserved pool.
+        self.assertEqual(violations(base, Rules(spirit="required"), base), ["SpiritUnreserved"])
+
     def test_campaign_hashes_and_null_variants(self):
         p = {
             "quest_stats": ["5 [BrokenFace|Broken Boss Faces]"],
