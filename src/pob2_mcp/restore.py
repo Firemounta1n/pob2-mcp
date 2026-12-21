@@ -6,33 +6,53 @@ import xml.etree.ElementTree as ET
 from hashlib import sha1
 
 from .files import sha
-from .runtime import VERSION
+from .runtime import SUPPORTED_VERSIONS
 from .updates import manifest, version_tuple
 
 # Verified against the supported PoB2 distribution. Lua files are normalized to LF.
 # No downloaded manifest can authorize a different loader, DLL or bridge interface.
-CORE = {
+COMMON = {
     "lua51.dll": "b11ad41b03d7aabe379fc38c1a490cfc53d7ab7d4d99c5bfadbbb27c09883e29",
     "lua/dkjson.lua": "d6ea5c4d576e42f7ae87fe0339707e4c5b73222e3f9890eaa4edcd6f4b8783b6",
     "Launch.lua": "e0244408bdf6b3bb33f0e3c9e3822df48a3cd08a70c48966b22be3a759ad37cd",
     "Modules/Main.lua": "7ee33ef0aa97aedf5a953641ce29622abefe94f9329a4392c8b8d2e61cabe5e5",
+}
+CORE_026 = COMMON | {
     "Modules/Build.lua": "7497fa6b7f3b70319ba787cdb9c73424a28be0ba1290bad261763d4fd425c1e6",
     "Classes/ImportTab.lua": "3321519dbea45fce75b49ed208361a2993e70ec57176e411db0367d563cc3b7f",
     "Data/QuestRewards.lua": "66429f8ef76747aecf0a449dc898fc749a499f066711b08a4e5cd7a6690b35af",
 }
-TRADE = {
-    "Classes/TradeQuery.lua": "9350024431c5460883f7c261cf587d778aeca41d37b3b642d411d02765a90281",
+CORE_027 = COMMON | {
+    "Modules/Build.lua": "f8e52f4b1528f84e144ce3fd49200319c7ea147ebf43b3e866de11b51afc63fa",
+    "Classes/ImportTab.lua": "e75462200ced8d9995f4025677b1f7d6041d8476e3d83feceafe223184d39b60",
+    "TreeData/1_0/tree.lua": "3fa51abb7bd023dfe6575b714bdd5fa0fbb215ed89b4597a571cbe214d8411b0",
+}
+TRADE_COMMON = {
     "Classes/TradeQueryRequests.lua": "ccacb6c1d3d0c71a5e4b114d6619da48973a751688075c99170b729b7bfccd9f",
     "Classes/TradeQueryRateLimiter.lua": "ad7a3053821a503829f1349fa7398f0e21c2cb17a5a6ef9b65b8100be0cd5d51",
+}
+TRADE_026 = TRADE_COMMON | {
+    "Classes/TradeQuery.lua": "9350024431c5460883f7c261cf587d778aeca41d37b3b642d411d02765a90281",
     "Classes/TradeQueryGenerator.lua": "563ca8f3c33697acb8a438594ccaefc929c486fbb94836b074216892858da764",
 }
+TRADE_027 = TRADE_COMMON | {
+    "Classes/TradeQuery.lua": "85d230075cc6d7f9342086c71d29504bec3a863beab4f641b04c2a3a0ce5d44d",
+    "Classes/TradeQueryGenerator.lua": "cd2e7ce9670abc9593bc700e9925cbb28e248e8157c361f5c6f3529e857d6056",
+}
+PINS = {(0, 26): (CORE_026, TRADE_026), (0, 27): (CORE_027, TRADE_027)}
+
+
+def pinned_files(version, trade):
+    pair = PINS.get(version_tuple(version)[:2])
+    if pair is None:
+        raise ValueError(f"Unsupported PoB2 version {version}.")
+    core, market = pair
+    return core | market if trade else core
 
 
 def verify_installation(runtime, trade):
     version, files = manifest((runtime.home / "manifest.xml").read_bytes())
-    current, tested = version_tuple(version), version_tuple(VERSION)
-    if current[:2] != tested[:2] or current < tested:
-        raise ValueError(f"Unsupported PoB2 version {version}.")
+    pins = pinned_files(version, trade)
     expected = "installed-trade" if trade else "installed"
     if runtime.receipt.read_text(encoding="ascii") != expected:
         raise ValueError("Live installation mode does not match the server flags.")
@@ -42,7 +62,7 @@ def verify_installation(runtime, trade):
     stock = runtime.backup.read_bytes()
     if state == "original" and runtime.main.read_bytes() != stock:
         raise ValueError("Stock module differs from the original backup.")
-    for name, digest in (CORE | (TRADE if trade else {})).items():
+    for name, digest in pins.items():
         path = runtime.home / name
         if path.resolve() != path or not path.is_file():
             raise ValueError(f"Missing or linked module: {name}.")
@@ -63,9 +83,10 @@ class Recovery:
         self.runtime = runtime
         self.trade = trade
         self.last = None
-        self.paths = [
-            runtime.home / name for name in ("manifest.xml", *CORE, *(TRADE if trade else {}))
-        ] + [runtime.backup, runtime.receipt]
+        # A running watcher can see the updater switch between supported releases.
+        names = {name for v in SUPPORTED_VERSIONS for name in pinned_files(v, trade)}
+        self.paths = [runtime.home / name for name in ("manifest.xml", *sorted(names))]
+        self.paths.extend((runtime.backup, runtime.receipt))
 
     def signature(self):
         def metadata(path):
@@ -93,7 +114,7 @@ class Recovery:
             version, state = verify_installation(rt, self.trade)
             rt.version = version
             rt.compatible_version = version
-            if version != VERSION or state == "original":
+            if version not in SUPPORTED_VERSIONS or state == "original":
                 probe = rt.worker({"name": "Compatibility"})
                 if not probe.get("hero") or not probe.get("stats", {}).get("Life"):
                     raise ValueError("Headless PoB smoke test failed.")

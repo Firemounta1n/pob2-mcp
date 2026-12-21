@@ -66,7 +66,9 @@ class ConstraintTests(unittest.TestCase):
         self.assertIn("lost_ChaosInoculation", violations(base, Rules(), immune))
 
     def test_existing_attribute_and_resource_shortfall(self):
-        base = dict(self.stats, Str=52, ReqStr=55, Dex=144, ReqDex=147, Spirit=100, SpiritUnreserved=-10)
+        base = dict(
+            self.stats, Str=52, ReqStr=55, Dex=144, ReqDex=147, Spirit=100, SpiritUnreserved=-10
+        )
         # Baseline report flags existing shortfalls when baseline is omitted.
         self.assertEqual(violations(base), ["Str", "Dex", "SpiritUnreserved"])
         self.assertEqual(violations(base, Rules()), ["Str", "Dex", "SpiritUnreserved"])
@@ -192,6 +194,23 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(inspect_local(home)["sameVersionRepair"])
         self.assertEqual((home / file).read_bytes(), b"custom")
         self.assertGreater(version_tuple("0.10.0"), version_tuple("0.9.9"))
+
+    def test_legacy_quest_warning_uses_active_tree(self):
+        runtime = Runtime(self.home)
+        runtime.builds.mkdir()
+        path = runtime.builds / "Example.xml"
+        xml = (
+            '<PathOfBuilding2><Build/><Tree activeSpec="2"><Spec nodes="46213"/><Spec nodes="1"/>'
+            '</Tree><Config><ConfigSet><Input name="questAct 4"/></ConfigSet></Config></PathOfBuilding2>'
+        )
+        path.write_text(xml)
+        with patch.object(runtime, "worker", side_effect=lambda _: {"hero": {}}):
+            self.assertNotIn("questWarning", runtime.evaluate("Example"))
+            runtime.version = "0.27.0"
+            self.assertIn("questWarning", runtime.evaluate("Example"))
+            self.assertEqual(path.read_text(), xml)
+            path.write_text(xml.replace('activeSpec="2"', 'activeSpec="1"'))
+            self.assertNotIn("questWarning", runtime.evaluate("Example"))
 
     async def test_capabilities(self):
         runtime = Runtime(self.home)

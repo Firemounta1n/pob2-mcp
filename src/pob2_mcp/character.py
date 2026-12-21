@@ -4,7 +4,7 @@ import hashlib
 import json
 
 from .files import sha, verify
-from .rewards import quest_rewards
+from .rewards import quest_rewards, quest_variants
 
 SLOTS = {
     "Weapon": "Weapon 1",
@@ -63,12 +63,17 @@ def inspect_character(runtime, expected=None, *, skill=None, group=None, changes
     if changes and not expected:
         raise ValueError("Pass the inspected character SHA-256 before simulating changes.")
     ch, digest, modified = read_cache(runtime, expected)
-    rewards = quest_rewards(ch["passives"])
+    native = runtime.version.startswith("0.27.")
+    if native:
+        reward_input = {"questVariants": quest_variants(ch["passives"])}
+    else:
+        rewards = quest_rewards(ch["passives"])
+        reward_input = {"rewards": rewards["mapped"]}
     data = runtime.worker(
         {
             "name": "Character",
             "character": ch,
-            "rewards": rewards["mapped"],
+            **reward_input,
             "skill": skill,
             "group": group,
             "export": True,
@@ -76,6 +81,11 @@ def inspect_character(runtime, expected=None, *, skill=None, group=None, changes
     )
     if "error" in data:
         raise ValueError(data["error"])
+    if native:
+        rewards = data.pop("questRewards")
+        # Empty Lua tables may serialize as arrays (mapped) or objects (unresolved).
+        rewards["mapped"] = rewards["mapped"] or {}
+        rewards["unresolved"] = sorted(rewards["unresolved"])
     if data["hero"]["level"] != ch["level"] or data["hero"].get("lastLeague") != ch["league"]:
         raise ValueError("Character level or league changed during import.")
     check_equipment(ch, data["equipment"])

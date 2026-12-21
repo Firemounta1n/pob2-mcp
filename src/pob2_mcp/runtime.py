@@ -11,10 +11,12 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from .files import atomic, build_path, publish, sha, verify
+from .rewards import legacy_quest_config
 
 PACKAGE = Path(__file__).parent
-VERSION = "0.26.0"
-# Portable archive (CRLF) and the same 0.26.0 module from the updater (LF).
+VERSION = "0.27.0"
+SUPPORTED_VERSIONS = ("0.26.0", VERSION)
+# Both releases ship the same Main.lua in portable (CRLF) and updater (LF) form.
 ORIGINALS = {
     "1d1cd5dcb767bd2fef78dfdb908183a787ec80a98fe732b344fccf2ecfc514af",
     "7ee33ef0aa97aedf5a953641ce29622abefe94f9329a4392c8b8d2e61cabe5e5",
@@ -128,11 +130,12 @@ class Runtime:
     def supported(self):
         if self.recovery is not None and self.recovery["state"] != "not_installed":
             return self.compatible_version == self.version
-        return self.version == VERSION
+        return self.version in SUPPORTED_VERSIONS
 
     def worker(self, payload):
         if not self.supported() or os.name != "nt" or sys.maxsize < 2**32:
-            raise RuntimeError(f"Native calculations require 64-bit Windows and PoB2 {VERSION}.")
+            versions = " or ".join(SUPPORTED_VERSIONS)
+            raise RuntimeError(f"Native calculations require 64-bit Windows and PoB2 {versions}.")
         try:
             proc = subprocess.run(
                 [sys.executable, "-I", "-X", "utf8", str(PACKAGE / "worker.py")],
@@ -151,13 +154,18 @@ class Runtime:
 
     def evaluate(self, name, expected=None, **params):
         body = build_path(name, self.builds).read_bytes()
-        verify(body)
+        root = verify(body)
         digest = sha(body)
         if expected is not None and digest != expected:
             raise ValueError("Source changed. Refresh pob_builds.")
         result = self.worker(dict(name=name, xml=body.decode("utf-8-sig"), **params))
         if "error" in result:
             raise ValueError(result["error"])
+        if self.version.startswith("0.27.") and legacy_quest_config(root):
+            result["questWarning"] = (
+                "Legacy quest settings found without quest nodes on the active tree. "
+                "Check campaign rewards in PoB before relying on these totals."
+            )
         return dict(result, source="saved", sha256=digest)
 
     def live(self, command=None, timeout=None):

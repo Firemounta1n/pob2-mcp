@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+from importlib.metadata import PackageNotFoundError, version
 from typing import Annotated, Any, Literal
 
 from mcp.server.fastmcp import FastMCP
@@ -15,8 +16,13 @@ from .filters import SlotFilter
 from .market import Market
 from .models import Change, Digest, Edit, Index, Name, Sets, Token
 from .profiles import Overrides, Profile, register_profiles
-from .runtime import Runtime
+from .runtime import SUPPORTED_VERSIONS, Runtime
 from .trade_links import TradeLocale
+
+try:
+    SERVER_VERSION = version("pob2-mcp")
+except PackageNotFoundError:
+    SERVER_VERSION = "source"
 
 READ = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
 LOCAL = ToolAnnotations(
@@ -37,7 +43,7 @@ def serialize(changes):
 
 
 def summary(data):
-    return {k: data[k] for k in ("hero", "nodes", "source", "sha256") if k in data}
+    return {k: data[k] for k in ("hero", "nodes", "source", "sha256", "questWarning") if k in data}
 
 
 def create(
@@ -67,6 +73,8 @@ def create(
         """Get PoB version, enabled capabilities and optional live state."""
         result = {
             "version": runtime.version,
+            "serverVersion": SERVER_VERSION,
+            "testedVersions": list(SUPPORTED_VERSIONS),
             "characterEnabled": character,
             "updateCheckEnabled": updates,
             "bridge": runtime.state(),

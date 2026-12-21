@@ -2,7 +2,9 @@
 
 A local [Model Context Protocol](https://modelcontextprotocol.io/) server for [Path of Building Community for Path of Exile 2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2). Ask an MCP client to inspect a build, compare passive or equipment changes using PoB's own calculations, and save a separate variant.
 
-**Target** · 64-bit Windows, Python 3.12+, installed or portable PoB2 **0.26.0**. You supply a trusted installation. Standalone calculations work offline. Optional [trade search](#trade-search-through-pob) uses your signed-in PoB session.
+**Target** · 64-bit Windows, Python 3.12+, installed or portable PoB2 **0.27.0** or **0.26.0**. You supply a trusted installation. Standalone calculations work offline. Optional [trade search](#trade-search-through-pob) uses your signed-in PoB session.
+
+**Upgrading to [PoB2 0.27.0](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases/tag/v0.27.0)** moves campaign rewards to the passive tree. Check older builds for missing quest nodes before comparing stats. When the saved XML contains old quest settings and the active tree has no recognized quest nodes, saved calculations return `questWarning`. The server leaves the original XML alone.
 
 [Set up with AI](#set-up-with-ai) · [Manual setup](#quick-start)
 
@@ -11,13 +13,13 @@ A local [Model Context Protocol](https://modelcontextprotocol.io/) server for [P
 Paste this into a local AI assistant that can run PowerShell and configure MCP, such as Codex. Replace the example folder with the one containing `Path of Building-PoE2.exe`. If your assistant only supports chat, ask it to walk you through [Quick start](#quick-start) one step at a time.
 
 ```text
-Set up https://github.com/nazarovsa/pob2-mcp for this MCP client on Windows.
+Set up https://github.com/Firemounta1n/pob2-mcp at v0.3.0 for this MCP client on Windows.
 My portable PoB2 folder is C:\Games\PoB2. I only want to read saved builds
 and simulate changes. Leave PoB2 and my builds untouched.
 
 1. Check the folder, Git and uv. Follow the repository's Quick start to
    install the server, run setup --home with my folder and run doctor.
-   Stop if the version is not 0.26.0 or nativePlatform is not true.
+   Stop if the version is missing from testedVersions or nativePlatform is not true.
 2. Register pob2 as a stdio server in this client's configuration format.
    Use the full path to pob2-mcp.exe. Pass serve, --home and my PoB2
    folder as three separate arguments. Preserve other entries.
@@ -37,7 +39,7 @@ After reconnecting, try *Call `pob_status` and then `pob_builds`. List my saved 
 Install from this repository with [uv](https://docs.astral.sh/uv/). Substitute the actual PoB2 folder on your machine.
 
 ```powershell
-git clone https://github.com/nazarovsa/pob2-mcp.git
+git clone https://github.com/Firemounta1n/pob2-mcp.git
 cd pob2-mcp
 uv tool install . --python 3.13
 pob2-mcp setup --home "C:\Games\PoB2"
@@ -154,7 +156,9 @@ For stats, supply a unique enabled gem name in `skill` or a one-based `group` fr
 
 With Live, Trade and Character enabled, `pob_character_refresh` takes the current live token and asks PoB to refresh its usual cache. It requires a matching character and league in the cache or character list and the open build's last import. This replaces the local API response, even with build edits disabled. Only request a refresh explicitly. Inspect `pob_status.live.characterRefresh` until the matching request completes. If it fails or remains unconfirmed, check the cache before deciding what to do. Never automatically resubmit.
 
-For 1.0 imports with no campaign lines in `quest_stats`, the worker reads known quest passives and their selected variants. Review `questRewards.mapped` and `questRewards.unresolved`. The two Act 5 rewards use the equivalent older controls for +40 Spirit and 5% increased maximum life. No Qimah bonus is added. Unknown choices stay unresolved. This affects detached character calculations and trade plans built from them. It leaves the live editor and saved XML unchanged. See [the import issue](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/issues/2835), [Act 5 and 6 labels](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/issues/2862) and the [RePoE data export](https://github.com/repoe-fork/dat-export).
+On 0.27.0 the worker uses the native quest nodes. It resolves choices by API ID, including the two identically named Goddess of Justice options, and checks the chosen variants after reloading the XML. `questRewards.source` is `passive_tree` and the keys in `mapped` use the tree's reward names. Check `unresolved` before relying on totals. Unknown choices stay unresolved. The worker never adds legacy configuration bonuses to native nodes.
+
+On 0.26.0 the worker maps known 1.0 quest passives to equivalent configuration controls when `quest_stats` lacks campaign lines. Both paths affect detached imports and trade plans built from them. They leave the open editor and saved XML unchanged. See [the import issue](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/issues/2835) and the [RePoE data export](https://github.com/repoe-fork/dat-export).
 
 Use `rules` with `pob_character`, `pob_calculate`, either trade planner or `pob_trade_review`. Omitting the argument preserves the previous checks. An empty object checks elemental caps, attributes and resources. A chaos shortfall is reported on the baseline. A replacement must keep chaos capped if it was capped, otherwise it must preserve or improve the current total. Use `{"resists":{"Chaos":"cap"}}` to always require the cap.
 
@@ -275,7 +279,7 @@ Both planners default to the live build. For the cached character, pass `charact
 
 For automatic bridge recovery, run `install-live` once with this version, including `--trade` if desired. Add `--auto-restore` to `serve --live` with the same trade mode. The server checks at startup and watches local files every ten seconds while running. This feature never starts the PoB updater. It can write `Modules/Main.lua` even with build edits disabled.
 
-Recovery requires the installation receipt, matching stock backup, supported 0.26.x version, local manifest and pinned module hashes. It tests a detached build and compiles the replacement before writing. Unknown modules and incompatible updates block recovery. Check `pob_status.autoRestore` for the result. If PoB already loaded the stock module, save your work and restart PoB. `remove-live` clears the receipt to prevent reinstallation.
+Recovery requires the installation receipt, matching stock backup, local manifest and pinned module hashes for the corresponding 0.26.x or 0.27.x release family. It tests a detached build and compiles the replacement before writing. Unknown modules and incompatible updates block recovery. After reconnecting your MCP client, check `pob_status.serverVersion`, `version` and `autoRestore`. If PoB already loaded the stock module, save your work and restart PoB. `remove-live` clears the receipt to prevent reinstallation.
 
 
 Add `--check-updates` to expose `pob_update_status`. Calling it contacts the official PoB2 GitHub repository for release metadata and the master manifest. It sends no build or character data. The local check reports staged operations affecting modified Main or TradeQuery modules. `sameVersionRepair` can explain an Update Ready prompt when the release number is unchanged. The tool never executes the plan or installs updates.
