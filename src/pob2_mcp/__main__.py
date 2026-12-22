@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from .files import atomic
-from .runtime import VERSION, Runtime
+from .runtime import SUPPORTED_VERSIONS, VERSION, Runtime
 
 
 def discover():
@@ -137,6 +137,7 @@ def main():
                         "builds": str(runtime.builds),
                         "buildsAvailable": runtime.builds.is_dir(),
                         "testedVersion": VERSION,
+                        "testedVersions": SUPPORTED_VERSIONS,
                         "bridge": runtime.state(),
                         "nativePlatform": os.name == "nt" and sys.maxsize > 2**32,
                     }

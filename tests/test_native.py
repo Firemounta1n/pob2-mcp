@@ -17,7 +17,7 @@ from pob2_mcp.files import sha
 from pob2_mcp.filters import SlotFilter
 from pob2_mcp.market import Market
 from pob2_mcp.profiles import ProfileSource, evaluate
-from pob2_mcp.restore import CORE, TRADE, Recovery
+from pob2_mcp.restore import Recovery, pinned_files
 from pob2_mcp.runtime import PACKAGE, Runtime
 from pob2_mcp.trade_links import TradeLocale
 from pob2_mcp.worker import run
@@ -317,9 +317,9 @@ class NativeTests(unittest.TestCase):
 
     def test_verified_recovery(self):
         rt = self.temp
-        for name in CORE | TRADE:
+        for name in pinned_files(rt.version, True):
             target = rt.home / name
-            target.parent.mkdir(exist_ok=True)
+            target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes((self.real.home / name).read_bytes())
         original = rt.main.read_bytes()
         guard = Recovery(rt, True)
@@ -341,9 +341,11 @@ class NativeTests(unittest.TestCase):
         rt.main.write_bytes(original)
         manifest = rt.home / "manifest.xml"
         initial = manifest.read_bytes()
-        manifest.write_bytes(initial.replace(b'number="0.26.0"', b'number="0.26.1"'))
+        release = self.real.version
+        patch = release.removesuffix(".0") + ".1"
+        manifest.write_bytes(initial.replace(release.encode(), patch.encode()))
         guard.check()
-        self.assertEqual(rt.version, "0.26.1")
+        self.assertEqual(rt.version, patch)
         self.assertEqual(rt.recovery["state"], "restored", rt.recovery)
         self.assertEqual(rt.main.read_bytes(), installed)
         self.assertEqual(rt.backup.read_bytes(), original)
@@ -354,10 +356,12 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(rt.recovery["state"], "blocked")
         self.assertEqual(rt.main.read_bytes(), original)
         mod.write_bytes((self.real.home / "Classes/TradeQuery.lua").read_bytes())
-        manifest.write_bytes(initial.replace(b'number="0.26.0"', b'number="0.27.0"'))
-        guard.check()
-        self.assertEqual(rt.recovery["state"], "blocked")
-        self.assertEqual(rt.main.read_bytes(), original)
+        other = "0.26.0" if release == "0.27.0" else "0.27.0"
+        for mismatch in (other, "0.28.0"):
+            manifest.write_bytes(initial.replace(release.encode(), mismatch.encode()))
+            guard.check()
+            self.assertEqual(rt.recovery["state"], "blocked")
+            self.assertEqual(rt.main.read_bytes(), original)
         manifest.write_bytes(initial)
         rt.install(remove=True)
         guard.check()
@@ -378,11 +382,39 @@ class NativeTests(unittest.TestCase):
         cache.write_bytes(initial)
         current = inspect_character(self.temp, skill="Spark")
         self.assertEqual(current["stats"]["Spirit"], 100)
-        self.assertEqual(current["questRewards"]["mapped"]["Ngamahu's Test"], 2)
+        name = "Tattoo of Ngamahu" if self.real.version == "0.27.0" else "Ngamahu's Test"
+        self.assertEqual(current["questRewards"]["mapped"][name], 2)
         source = inspect_character(self.temp, current["sha256"], export=True)
         rebuilt = self.temp.worker(source)
         self.assertEqual(rebuilt["stats"]["Spirit"], 100)
         self.assertEqual(cache.read_bytes(), initial)
+
+    def test_native_quest_variants(self):
+        if self.real.version != "0.27.0":
+            self.skipTest("Native quest nodes require 0.27.0")
+        fixture = character()
+        fixture["passives"].update(
+            hashes=[64768, 7855, 7753, 22820],
+            quest_stats=["+100 to Spirit"],
+            skill_overrides={
+                "64768": {
+                    "id": "QuestFlagRewardPassiveJusticeScaleActive2",
+                    "name": "Goddess of Justice",
+                },
+                "7855": {"id": "unknown", "name": "Fire Tattoo of Ngamahu"},
+                "22820": None,
+            },
+        )
+        cache = self.temp.home / "poe_api_response.json"
+        cache.write_bytes(json.dumps({"character": fixture}).encode())
+        current = inspect_character(self.temp, skill="Spark")
+        rewards = current["questRewards"]
+        self.assertEqual(rewards["source"], "passive_tree")
+        self.assertEqual(rewards["mapped"], {"Goddess of Justice": 2, "Uhtred's Boon": True})
+        self.assertEqual(rewards["unresolved"], ["Clan Relics", "Tattoo of Ngamahu"])
+        self.assertEqual(current["stats"]["Spirit"], 10)
+        nodes = {node["id"]: node for node in current["passives"]}
+        self.assertIn("30% increased Mana Recovery from Flasks", nodes[64768]["stats"])
 
     def test_character_and_custom_filters(self):
         temp = self.temp

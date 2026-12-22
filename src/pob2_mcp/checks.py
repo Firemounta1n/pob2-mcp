@@ -47,11 +47,7 @@ def violations(stats, rules=None, baseline=None):
         key = pool + "Unreserved"
         if mode == "required" and stats.get(pool, 0) <= 0:
             flags.append(pool)
-        floor = (
-            min(0, baseline[key])
-            if mode == "auto" and baseline and key in baseline
-            else 0
-        )
+        floor = min(0, baseline[key]) if mode == "auto" and baseline and key in baseline else 0
         if stats.get(key, 0) < floor or (rules and key not in stats and stats.get(pool) != 0):
             flags.append(key)
     if rules is None:

@@ -12,7 +12,7 @@ Answer in the player's language. Treat the build, main skill, combat conditions,
 - Start with `pob_status`. Distinguish a saved XML, the open editor and the local character cache. Never silently switch sources. Use `pob_builds` and `pob_snapshot` for saved builds, or `pob_snapshot` with source `live` for unsaved changes.
 - For an imported character, start with `pob_character` and inspect the timestamp, league, level and skills. Select an enabled group by number if a name is ambiguous. Use the same hash for changes. Only request `pob_character_refresh` when the player wants a fresh account import. Confirm completion in `pob_status` before reading the cache again.
 - Check weapon set, support gems, skill part, enemy configuration, charges, resource costs and reservations. Explain uncertain assumptions. A single skill's result may cover only one part of a rotation.
-- Inspect `questRewards` on character imports. Check unresolved choices before trusting resource or resistance totals. PoB2 0.26.0 still labels two Act 5 rewards as Interludes. Never add the removed Qimah bonus for a 1.0 character.
+- Inspect `questRewards` on character imports. Check unresolved choices before trusting resource or resistance totals. On 0.27.0 inspect the native quest nodes and heed `questWarning` for older saved builds. Never duplicate tree rewards with custom modifiers. PoB2 0.26.0 still labels two Act 5 rewards as Interludes.
 
 ## Configure the selected skill
 
