@@ -13,7 +13,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io/) server for [P
 Paste this into a local AI assistant that can run PowerShell and configure MCP, such as Codex. Replace the example folder with the one containing `Path of Building-PoE2.exe`. If your assistant only supports chat, ask it to walk you through [Quick start](#quick-start) one step at a time.
 
 ```text
-Set up https://github.com/Firemounta1n/pob2-mcp at v0.3.0 for this MCP client on Windows.
+Set up https://github.com/nazarovsa/pob2-mcp for this MCP client on Windows.
 My portable PoB2 folder is C:\Games\PoB2. I only want to read saved builds
 and simulate changes. Leave PoB2 and my builds untouched.
 
@@ -39,7 +39,7 @@ After reconnecting, try *Call `pob_status` and then `pob_builds`. List my saved 
 Install from this repository with [uv](https://docs.astral.sh/uv/). Substitute the actual PoB2 folder on your machine.
 
 ```powershell
-git clone https://github.com/Firemounta1n/pob2-mcp.git
+git clone https://github.com/nazarovsa/pob2-mcp.git
 cd pob2-mcp
 uv tool install . --python 3.13
 pob2-mcp setup --home "C:\Games\PoB2"
