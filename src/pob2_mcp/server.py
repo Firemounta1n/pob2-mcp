@@ -9,6 +9,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from . import Access
 from .character import compare_equipment, inspect_character
 from .checks import Rules, violations
 from .files import build_path, builds, publish, sha, verify
@@ -52,11 +53,22 @@ def create(
     live=False,
     trade=False,
     *,
+    access: Access | None = None,
     character=False,
     updates=False,
     profiles=False,
     profile_copies=False,
 ):
+    if access is None:
+        access = Access.ALL if writable else Access.READ_ONLY
+    else:
+        access = Access(access)
+        if access != Access.ALL and (writable or profile_copies):
+            raise ValueError(f"--access {access} conflicts with build file writes.")
+    if access == Access.EDIT and not live:
+        raise ValueError("--access edit requires --live.")
+    can_save = access == Access.ALL
+    live_edit = live and access != Access.READ_ONLY
     server = FastMCP(
         "pob2-mcp",
         log_level="WARNING",
@@ -80,9 +92,12 @@ def create(
             "bridge": runtime.state(),
             "liveEnabled": live,
             "tradeEnabled": trade and live,
-            "writable": writable,
+            "access": "profile-copies" if profile_copies and not can_save else access.value,
+            "writable": can_save or live_edit,
+            "liveEditable": live_edit,
+            "saveEnabled": can_save,
             "profilesEnabled": profiles,
-            "profileCopies": profiles and (profile_copies or writable),
+            "profileCopies": profiles and (profile_copies or can_save),
         }
         if runtime.recovery is not None:
             result["autoRestore"] = runtime.recovery
@@ -230,25 +245,24 @@ def create(
             LOCAL,
             character=character,
             live_export=live and trade,
-            copies=profile_copies or writable,
+            copies=profile_copies or can_save,
         )
     if trade and live:
         register_market(server, Market(runtime, allow_character=character), profiles)
-    if not writable:
-        return server
+    if can_save:
 
-    @server.tool(annotations=LOCAL)
-    async def pob_save_copy(
-        name: Name, sha256: Digest, new_name: Name, changes: Changes
-    ) -> dict[str, Any]:
-        """Explicit save only. Apply changes to a saved source and publish a new file without overwriting."""
-        target = build_path(new_name, runtime.builds)
-        data = await asyncio.to_thread(
-            runtime.evaluate, name, expected=sha256, changes=serialize(changes), export=True
-        )
-        return publish(target, data["xml"].encode())
+        @server.tool(annotations=LOCAL)
+        async def pob_save_copy(
+            name: Name, sha256: Digest, new_name: Name, changes: Changes
+        ) -> dict[str, Any]:
+            """Apply changes to a saved source and publish a new file without overwriting."""
+            target = build_path(new_name, runtime.builds)
+            data = await asyncio.to_thread(
+                runtime.evaluate, name, expected=sha256, changes=serialize(changes), export=True
+            )
+            return publish(target, data["xml"].encode())
 
-    if not live:
+    if not live_edit:
         return server
 
     async def command(mode, **args):
@@ -285,6 +299,9 @@ def create(
     async def pob_undo(token: Token, direction: Literal["undo", "redo"] = "undo") -> dict[str, Any]:
         """Undo or redo one MCP batch in memory. No file rollback."""
         return await command(direction, token=token)
+
+    if not can_save:
+        return server
 
     @server.tool(annotations=WRITE)
     async def pob_open(token: Token, name: Name, sha256: Digest) -> dict[str, Any]:

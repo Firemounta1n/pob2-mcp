@@ -2,13 +2,18 @@
 
 import base64
 import gzip
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch as mock_patch
 
+from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import ValidationError
 
+from pob2_mcp.__main__ import main
 from pob2_mcp.files import build_path, builds, publish, sha, verify
 from pob2_mcp.market import trade_link
 from pob2_mcp.models import Config, Equip
@@ -244,3 +249,52 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(names["pob_trade_review"].readOnlyHint)
         self.assertTrue(names["pob_trade_search"].openWorldHint)
         self.assertFalse(names["pob_trade_search"].readOnlyHint)
+
+    def serve(self, *flags):
+        home = self.runtime.home
+        (home / "lua51.dll").touch()
+        (home / "Launch.lua").touch()
+        argv = ["pob2-mcp", "serve", "--home", str(home), *flags]
+        with mock_patch("sys.argv", argv), mock_patch.object(FastMCP, "run", autospec=True) as run:
+            main()
+            return run.call_args.args[0]
+
+    async def test_connection_access(self):
+        edit = {"pob_edit", "pob_preview", "pob_undo", "pob_view"}
+        files = {"pob_open", "pob_save", "pob_save_copy", "pob_config_apply"}
+        flags = ("--live", "--trade", "--profiles")
+        for options, mode, allowed in [
+            ([], "read-only", set()),
+            (["--access", "read-only"], "read-only", set()),
+            (["--access", "edit"], "edit", edit),
+            (["--access", "all"], "all", edit | files),
+            (["--allow-write"], "all", edit | files),
+        ]:
+            with self.subTest(options=options):
+                server = self.serve(*flags, *options)
+                names = {t.name for t in await server.list_tools()}
+                self.assertEqual(names & (edit | files), allowed)
+                self.assertTrue({"pob_trade_search", "pob_config_analyze"} <= names)
+                with mock_patch.object(Runtime, "live", return_value={"hero": {}}):
+                    _, status = await server.call_tool("pob_status", {})
+                self.assertEqual(status["access"], mode)
+                self.assertEqual(status["writable"], bool(allowed))
+                self.assertEqual(status["liveEditable"], "pob_edit" in allowed)
+                self.assertEqual(status["saveEnabled"], "pob_save" in allowed)
+                self.assertEqual(status["profileCopies"], "pob_config_apply" in allowed)
+                for name in (edit | files) - allowed:
+                    with self.assertRaisesRegex(ToolError, "Unknown tool"):
+                        await server.call_tool(name, {})
+
+    def test_invalid_access(self):
+        for flags in [
+            ["--access", "edit"],
+            ["--access", "unknown"],
+            ["--access", "read-only", "--allow-write"],
+            ["--access", "read-only", "--profiles", "--profile-copies"],
+            ["--live", "--access", "edit", "--profiles", "--profile-copies"],
+        ]:
+            with self.subTest(flags=flags), mock_patch("sys.stderr", io.StringIO()):
+                with self.assertRaises(SystemExit) as exc:
+                    self.serve(*flags)
+                self.assertEqual(exc.exception.code, 2)

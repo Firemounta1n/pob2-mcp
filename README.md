@@ -67,12 +67,30 @@ Start with a read-only request such as *List my PoB2 builds. For the one I choos
 
 ## Choose the access level
 
+Set `--access` in the MCP connection's `args`. Each connection gets its own tool catalog. For example, with the [Live bridge](#optional-live-bridge) installed, this Codex entry allows editing the current build in memory.
+
+```toml
+[mcp_servers.pob2_portable]
+command = 'C:\Tools\pob2-mcp.exe'
+args = ['serve', '--home', 'C:\Games\PoB2', '--live', '--access', 'edit']
+```
+
+| Build access | Tools available with `--live` |
+| --- | --- |
+| `read-only` (default) | Inspect saved and open builds, simulate changes and compare variants. |
+| `edit` | Also use `pob_preview`, `pob_edit`, `pob_view` and `pob_undo`. Changes stay in PoB until you save them yourself. Requires `--live`. |
+| `all` | Also use `pob_open`, `pob_save` and `pob_save_copy`. With `--profiles`, also use `pob_config_apply`. |
+
+Reconnect the MCP client after changing the arguments. Check `pob_status.access`, `liveEditable` and `saveEnabled` and confirm the bridge responds under `live`. Changing access alone requires no bridge reinstall or PoB restart. The client cannot change access through a tool call.
+
+`--allow-write` remains an alias for `--access all`. Use only one. The legacy `--profile-copies` permission works without an explicit mode and reports `access="profile-copies"`. It conflicts with explicit `read-only` and `edit`. Build access leaves optional features such as trade searches, character cache refresh and bridge recovery under their own flags.
+
 | Server arguments | Capabilities |
 | --- | --- |
 | `serve` | Read saved builds, simulate changes, rank alternatives. PoB2 can stay closed. |
-| `serve --allow-write` | Also save a new XML copy of a simulated variant. Existing files are protected. |
+| `serve --access all` | Also save a new XML copy of a simulated variant. Existing files are protected. |
 | `serve --live` | Also inspect the currently open build including unsaved edits. Requires the bridge below. |
-| `serve --live --allow-write` | Also preview, edit, switch tabs, undo, open and save in PoB2. |
+| `serve --live --trade --access all` | Edit and save builds in PoB2 with trade search enabled. |
 | `serve --live --trade` | Prepare weights, search through PoB and simulate listings. Build edits stay disabled. |
 | `serve --character` | Inspect and simulate the last character cached by PoB. No account request. |
 | `serve --profiles` | Inspect, suggest and compare combat configurations in an isolated worker. |
@@ -127,7 +145,7 @@ With `--profiles`, use the same `build` object across these tools. Choose a save
 }
 ```
 
-4. `pob_config_apply` requires `--profile-copies` or `--allow-write` alongside `--profiles`. Supply the same inputs, a current `build.sha256` and an unused `new_name`. It keeps the original config selected in the new build and reopens the serialized XML in a second worker to check the selected skill, sets and calculations before publishing. Live exports are for inspection only.
+4. `pob_config_apply` requires `--profile-copies` or `--access all` alongside `--profiles`. Supply the same inputs, a current `build.sha256` and an unused `new_name`. It keeps the original config selected in the new build and reopens the serialized XML in a second worker to check the selected skill, sets and calculations before publishing. Live exports are for inspection only.
 
 | Profile | Assumptions |
 | --- | --- |
@@ -204,7 +222,7 @@ pob2-mcp install-live --trade
 pob2-mcp doctor
 ```
 
-Expect `installed-trade`. Update your client's entry and reconnect. Add `--allow-write` only if you also want build edits and saves.
+Expect `installed-trade`. Update your client's entry and reconnect. Add `--access edit` for in-memory changes or `--access all` for editing and saving.
 
 ```json
 {

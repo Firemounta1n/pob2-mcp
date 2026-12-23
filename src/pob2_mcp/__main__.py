@@ -7,6 +7,7 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from . import Access
 from .files import atomic
 from .runtime import SUPPORTED_VERSIONS, VERSION, Runtime
 
@@ -51,8 +52,20 @@ def main():
     parser.add_argument("--trade", action="store_true", help="Opt into PoB-native item searches")
     parser.add_argument("--profiles", action="store_true", help="Analyze and compare combat profiles")
     parser.add_argument("--profile-copies", action="store_true", help="Allow new profile XML copies")
-    parser.add_argument("--allow-write", action="store_true", help="Register editing and saving tools")
+    permissions = parser.add_mutually_exclusive_group()
+    permissions.add_argument(
+        "--access",
+        choices=list(Access),
+        type=Access,
+        help="Build permissions: read-only (default), edit (in memory, requires --live), all (save too)",
+    )
+    permissions.add_argument(
+        "--allow-write", dest="access", action="store_const", const=Access.ALL,
+        help="Compatibility alias for --access all",
+    )
     args = parser.parse_args()
+    if args.access and args.command != "serve":
+        parser.error("--access applies to serve only.")
     if args.profile_copies and not args.profiles:
         parser.error("--profile-copies requires --profiles.")
     if args.auto_restore and (args.command != "serve" or not args.live):
@@ -90,20 +103,21 @@ def main():
 
             if args.trade and not args.live:
                 parser.error("--trade requires --live when serving.")
-            if args.auto_restore:
-                from .restore import Recovery
-
-                Recovery(runtime, args.trade).start()
-            create(
+            server = create(
                 runtime,
-                writable=args.allow_write,
+                access=args.access,
                 live=args.live,
                 trade=args.trade,
                 character=args.character,
                 updates=args.check_updates,
                 profiles=args.profiles,
                 profile_copies=args.profile_copies,
-            ).run(transport="stdio")
+            )
+            if args.auto_restore:
+                from .restore import Recovery
+
+                Recovery(runtime, args.trade).start()
+            server.run(transport="stdio")
             return
         if args.command == "setup":
             atomic(settings, str(runtime.home).encode())
