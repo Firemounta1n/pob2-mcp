@@ -60,7 +60,10 @@ def main():
         help="Build permissions: read-only (default), edit (in memory, requires --live), all (save too)",
     )
     permissions.add_argument(
-        "--allow-write", dest="access", action="store_const", const=Access.ALL,
+        "--allow-write",
+        dest="access",
+        action="store_const",
+        const=Access.ALL,
         help="Compatibility alias for --access all",
     )
     args = parser.parse_args()

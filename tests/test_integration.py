@@ -206,8 +206,8 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         path.write_text(xml)
         with patch.object(runtime, "worker", side_effect=lambda _: {"hero": {}}):
             self.assertNotIn("questWarning", runtime.evaluate("Example"))
-            runtime.version = "0.27.0"
-            self.assertIn("questWarning", runtime.evaluate("Example"))
+            for runtime.version in ("0.27.0", "0.28.1"):
+                self.assertIn("questWarning", runtime.evaluate("Example"))
             self.assertEqual(path.read_text(), xml)
             path.write_text(xml.replace('activeSpec="2"', 'activeSpec="1"'))
             self.assertNotIn("questWarning", runtime.evaluate("Example"))

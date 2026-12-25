@@ -4,7 +4,7 @@ import hashlib
 import json
 
 from .files import sha, verify
-from .rewards import quest_rewards, quest_variants
+from .rewards import native_quests, quest_rewards, quest_variants
 
 SLOTS = {
     "Weapon": "Weapon 1",
@@ -63,7 +63,7 @@ def inspect_character(runtime, expected=None, *, skill=None, group=None, changes
     if changes and not expected:
         raise ValueError("Pass the inspected character SHA-256 before simulating changes.")
     ch, digest, modified = read_cache(runtime, expected)
-    native = runtime.version.startswith("0.27.")
+    native = native_quests(runtime.version)
     if native:
         reward_input = {"questVariants": quest_variants(ch["passives"])}
     else:
