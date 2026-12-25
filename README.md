@@ -184,7 +184,11 @@ Use `rules` with `pob_character`, `pob_calculate`, either trade planner or `pob_
 - `mana` and `spirit` accept `"auto"`, `"required"` or `"ignore"`. Zero pools are valid in auto mode. Negative unreserved values need investigation. Use `"life":"one"` to require one life.
 - `minimums` sets final numerical thresholds such as `{"EnergyShield":5000}`. Trade planner `minimums` outside `rules` are individual item filters instead. Review returns `baselineFlags` and `excludedByReason`. A rule override applies only to that review.
 
-See the optional [gear review skill](skills/pob2-gear/SKILL.md) for a client workflow.
+### Planning a build transition
+
+The [gear review skill](skills/pob2-gear/SKILL.md) is bundled in the wheel. Clients that support MCP resources can read `pob2://guides/gear` even with Live and Trade disabled. For a client with local skills, copy the file to `pob2-gear/SKILL.md` under its skills directory. The server never installs or overwrites client skills.
+
+The guide starts with the target build and its required mechanics. It compares the target tree on the player's equipment with the current character, then tests complete, playable stages. Each stage includes the cost of dependencies, remaining budget, trade-offs and what to save for. A market search still requires a player request. A suggested workflow does not change MCP permissions.
 
 ### Optional Live bridge
 
@@ -246,7 +250,7 @@ On a live timeout, check that the correct portable copy is running with its own 
    ```
 
    The server runs PoB's Find Best generator against a detached copy of the active sets, including unsaved edits. This needs the local `Data/QueryMods.lua` file. Inspect the returned league, baseline, filters and `submitted=false`.
-   Both planners take an optional integer `pages` from 1 to 10 per slot (default 2). Each page can return up to 10 listings. Inspect `maxItemsPerSlot` before submitting. Larger searches use more native fetch requests and can take longer. The native rate limiter stays active.
+   Both planners default to 10 pages per slot, up to 100 listings. Pass an integer `pages` from 1 to 10 to choose a smaller search or specify the limit explicitly. Each page can return up to 10 listings. Inspect `maxItemsPerSlot` before submitting. Larger searches use more native fetch requests and can take longer. The native rate limiter stays active.
 2. **Search once.** Only on an explicit market request, with `live.trade=ready`, pass the returned `plan_id` to `pob_trade_search`. Plans expire after 15 minutes or a live build change. PoB searches slots in sequence with the full price ceiling per slot. The server waits up to 20 seconds by default (`wait_seconds` accepts 0–45). It simulates completed results without equipping or saving anything in the open build.
 3. **Review.** Pass `run_id` to `pob_trade_review` for pending results or to compare cached listings again. Add `"pair":["Ring 1","Ring 2"]` to test both replacements together under one total budget. A listing cannot fill both slots. You can lower `budget` or set `top` from 1 to 10. Scores use weighted percentage changes from the baseline. Verify item text, relevant skill conditions, fees and availability yourself.
 

@@ -454,13 +454,13 @@ class NativeTests(unittest.TestCase):
                     "div",
                     3,
                     filters=filters,
-                    pages=10,
                     group=1,
                     profile="mapping",
                     character_sha256=imported["sha256"],
                     rules=Rules(),
                 )
                 self.assertEqual(plan["source"], "character")
+                self.assertEqual(plan["pages"], 10)
                 self.assertEqual(plan["maxItemsPerSlot"], 100)
                 self.assertFalse(plan["submitted"])
                 self.assertNotIn("Fixture", str(plan))
@@ -502,8 +502,9 @@ class NativeTests(unittest.TestCase):
                     for s in ("Ring 1", "Ring 2")
                 ]
                 locale = TradeLocale(language="fr", bases={"Iron Ring": "Bague en fer"})
-                plan = api.prepare(base, jobs, "div", 3, link_locale=locale)
+                plan = api.prepare(base, jobs, "div", 3, link_locale=locale, pages=2)
                 self.assertEqual(plan["pages"], 2)
+                self.assertEqual(plan["maxItemsPerSlot"], 20)
                 for invalid in [0, 11, True, 1.5]:
                     with self.assertRaisesRegex(ValueError, "pages"):
                         api.prepare(base, jobs, "div", 3, pages=invalid)
