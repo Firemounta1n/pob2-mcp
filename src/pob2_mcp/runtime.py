@@ -132,7 +132,7 @@ class Runtime:
             return self.compatible_version == self.version
         return self.version in SUPPORTED_VERSIONS
 
-    def worker(self, payload):
+    def worker(self, payload, *, timeout=100):
         if not self.supported() or os.name != "nt" or sys.maxsize < 2**32:
             versions = " or ".join(SUPPORTED_VERSIONS)
             raise RuntimeError(f"Native calculations require 64-bit Windows and PoB2 {versions}.")
@@ -144,10 +144,10 @@ class Runtime:
                 capture_output=True,
                 check=False,
                 creationflags=subprocess.CREATE_NO_WINDOW,
-                timeout=100,
+                timeout=timeout,
             )
         except subprocess.TimeoutExpired as exc:
-            raise TimeoutError("Calculation exceeded 100 seconds.") from exc
+            raise TimeoutError(f"Calculation exceeded {timeout:g} seconds.") from exc
         if proc.returncode:
             raise ValueError("PoB rejected the calculation. Check the build and runtime version.")
         return json.loads(proc.stdout)

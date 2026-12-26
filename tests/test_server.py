@@ -22,6 +22,8 @@ from pob2_mcp.runtime import Runtime, patch
 from pob2_mcp.server import create
 from pob2_mcp.trade_links import TradeLocale, offer_urls, trade_urls
 
+DISCOVERY = {"pob_guide", "pob_context", "pob_trade_catalog"}
+
 XML = b'<PathOfBuilding2><Build level="40" targetVersion="0_1" viewMode="TREE"/></PathOfBuilding2>'
 
 
@@ -223,25 +225,55 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             evaluate(self.runtime, live, "apply", new_name="Copy", live_export=True)
         self.assertFalse((self.folder / "Copy.xml").exists())
 
+    async def test_offline_start(self):
+        server = create(self.runtime)
+        _, state = await server.call_tool("pob_status", {})
+        diag = state["onboarding"]
+        self.assertEqual(diag["availableTools"], sorted(t.name for t in await server.list_tools()))
+        self.assertTrue(diag["capabilities"]["saved"])
+        self.assertFalse(diag["capabilities"]["liveReports"])
+        _, start = await server.call_tool("pob_guide", {})
+        self.assertEqual(sha(start["text"].encode()), diag["guide"]["sha256"])
+        with self.assertRaises(ToolError):
+            await server.call_tool("pob_guide", {"topic": "../server"})
+
     async def test_capabilities(self):
         for writable, live, count in [
-            (False, False, 6),
-            (False, True, 6),
-            (True, False, 7),
-            (True, True, 13),
+            (False, False, 26),
+            (False, True, 26),
+            (True, False, 27),
+            (True, True, 33),
         ]:
             tools = await create(self.runtime, writable=writable, live=live).list_tools()
-            self.assertEqual(len(tools), count)
+            self.assertEqual(len([t for t in tools if t.name not in DISCOVERY]), count)
+            self.assertTrue(DISCOVERY <= {t.name for t in tools})
             self.assertEqual(all(t.annotations.readOnlyHint for t in tools), not writable)
             self.assertEqual("pob_save" in {t.name for t in tools}, writable and live)
-            self.assertFalse(any(t.name.startswith("pob_trade_") for t in tools))
+            self.assertEqual(
+                {t.name for t in tools if t.name.startswith("pob_trade_")}, {"pob_trade_catalog"}
+            )
 
     async def test_trade_requires_live_and_opt_in(self):
         offline = await create(self.runtime, trade=True).list_tools()
-        self.assertEqual(len(offline), 6)
+        self.assertEqual(len(offline), 26 + len(DISCOVERY))
         tools = await create(self.runtime, live=True, trade=True).list_tools()
         names = {t.name: t.annotations for t in tools}
-        self.assertEqual(len(names), 10)
+        self.assertEqual(len(names), 32 + len(DISCOVERY))
+        self.assertTrue(names["pob_trade_recheck"].openWorldHint)
+        self.assertFalse(names["pob_trade_recheck"].readOnlyHint)
+        self.assertTrue(names["pob_optimize_trade"].readOnlyHint)
+        for key in (
+            "pob_optimize_jewels",
+            "pob_modifier_sources",
+            "pob_optimize_budget",
+            "pob_optimize_socket_paths",
+        ):
+            self.assertTrue(names[key].readOnlyHint)
+            self.assertFalse(names[key].openWorldHint)
+            self.assertIn(key, {t.name for t in offline})
+        self.assertFalse(names["pob_optimize_trade"].openWorldHint)
+        self.assertNotIn("pob_optimize_trade", {t.name for t in offline})
+        self.assertTrue(names["pob_encounter"].readOnlyHint)
         self.assertTrue(names["pob_trade_filters"].readOnlyHint)
         self.assertNotIn("pob_character_refresh", names)
         self.assertNotIn("pob_edit", names)

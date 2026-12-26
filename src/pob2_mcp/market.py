@@ -112,7 +112,20 @@ class Market:
         return {"xml": xml, "name": hero["build"]}
 
     def evaluate(self, source, **kwargs):
-        result = self.runtime.worker(dict(source, market=kwargs))
+        report = kwargs.pop("report", None)
+        if report is None:
+            request = dict(source, market=kwargs)
+        else:
+            # Only pass validated selection fields into the same detached flow as optimizers.
+            from .analysis import ReportBuild
+            from .optimization import SOURCE_FIELDS
+
+            if not isinstance(report, dict) or SOURCE_FIELDS.intersection(report):
+                raise ValueError("Invalid cached selection.")
+            selection = ReportBuild(source="saved", name="Selection", **report)
+            opts = selection.model_dump(exclude=SOURCE_FIELDS, exclude_none=True)
+            request = dict(source, analysis={**kwargs, **opts, "modeName": "trade_screen"})
+        result = self.runtime.worker(request)
         if "error" in result:
             raise ValueError(result["error"])
         return result
@@ -143,8 +156,20 @@ class Market:
         profile=None,
         overrides=None,
         link_locale: TradeLocale | None = None,
+        report_build=None,
+        expected_context=None,
     ):
         h = snapshot["hero"]
+        if report_build is not None:
+            if report_build.source == "saved":
+                raise ValueError("Saved XML cannot anchor trade. Keep the saved analysis offline.")
+            if report_build.source == "live" and report_build.token != h.get("token"):
+                raise ValueError("Different open hero or revision. Refresh pob_context.")
+            if not expected_context:
+                raise ValueError("A matching context_id from pob_context is required.")
+            character_sha256 = report_build.sha256
+            skill, group = report_build.skill, report_build.group
+            profile, overrides = report_build.profile, report_build.overrides
         if type(pages) is not int or not 1 <= pages <= 10:
             raise ValueError("Choose 1 to 10 pages per slot.")
         if pages != LEGACY_PAGES and h.get("maxTradePages", 0) < pages:
@@ -168,6 +193,14 @@ class Market:
             raise ValueError("Choose a skill or group from pob_character.")
         source = self.source(h, character_sha256)
         params = {"skill": skill, "group": group, "noBanner": no_banner}
+        if report_build is not None:
+            from .context import context_id
+            from .optimization import SOURCE_FIELDS
+
+            rules = rules or Rules()
+            if context_id(report_build, sha(source["xml"].encode()), rules) != expected_context:
+                raise ValueError("Context or exported hero changed. Refresh pob_context.")
+            params["report"] = report_build.model_dump(exclude=SOURCE_FIELDS, exclude_none=True)
         if profile:
             params.update(profile=profile, overrides=overrides)
         if filters is None:
@@ -223,6 +256,7 @@ class Market:
         if any(len(j["body"].encode()) > 32000 for j in payload) or len(encode(payload)) > 125000:
             raise ValueError("Queries exceed the bridge limit. Use fewer filters or slots.")
         plan = {
+            "contextId": expected_context,
             "character_sha256": character_sha256,
             "pages": pages,
             "rules": rules.model_dump() if rules is not None else None,
@@ -243,6 +277,8 @@ class Market:
         atomic(self.store / "plans" / (key + ".json"), raw)
         return {
             "plan_id": key,
+            "contextId": expected_context,
+            "selection": result.get("selection"),
             "submitted": False,
             "pages": pages,
             "maxItemsPerSlot": pages * 10,
@@ -254,16 +290,20 @@ class Market:
             "currency": currency,
             "queries": summaries,
             "hero": result["hero"],
-            "base": compact(result["base"]),
+            "base": compact(
+                result["base"], {*METRICS, *(w["stat"] for j in jobs for w in j["weights"])}
+            ),
         }
 
-    def start(self, plan_id):
+    def start(self, plan_id, *, expected_context=None):
         if not re.fullmatch("[a-f0-9]{64}", plan_id):
             raise ValueError("Invalid plan ID.")
         raw = (self.store / "plans" / (plan_id + ".json")).read_bytes()
         if sha(raw) != plan_id:
             raise ValueError("Plan changed. Generate a new plan.")
         plan = json.loads(raw)
+        if expected_context is not None and plan.get("contextId") != expected_context:
+            raise ValueError("Plan belongs to another context. Prepare a new bound plan.")
         run = plan_id[:24]
         directory = self.store / "runs" / run
         result = {
@@ -384,6 +424,10 @@ class Market:
         if not 0 < limit <= plan["budget"]:
             raise ValueError("Review budget cannot exceed the search budget.")
         source = self.source(h, plan.get("character_sha256"))
+        if plan.get("contextId") and rules is not None and rules.model_dump() != plan.get("rules"):
+            raise ValueError(
+                "The bound plan has different rules. Use an explicit optimizer comparison."
+            )
         if rules is None and plan.get("rules") is not None:
             rules = Rules.model_validate(plan["rules"])
         groups = list(batch_options(data["results"], limit, pair))
@@ -394,6 +438,10 @@ class Market:
             stats.update(rules.minimums)
         params = plan["params"]
         if profile:
+            if params.get("report") and (
+                profile != params.get("profile") or (overrides or {}) != (params.get("overrides") or {})
+            ):
+                raise ValueError("Use a new optimization goal to change a bound market scenario.")
             params = dict(params, profile=profile, overrides=overrides)
         base, trials, hero = self.trials(source, params, groups, sorted(stats))
         rows = []
@@ -447,6 +495,7 @@ class Market:
         result = {
             "run_id": run,
             "state": "complete",
+            "contextId": plan.get("contextId"),
             "source": "character" if plan.get("character_sha256") else "live",
             "pages": plan.get("pages", LEGACY_PAGES),
             "character_sha256": plan.get("character_sha256"),

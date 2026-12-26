@@ -41,14 +41,25 @@ local function tradeSelectors()
     end
 end
 
-local function evaluateMarket(b, opts)
+-- Req* is absent when no positive requirement wins. Keep missing or
+-- non-numeric fields unknown unless PoB explicitly initialized them to zero.
+local function fillZeroRequirements(stats, output)
+    for _,attr in ipairs({"Str","Dex","Int"}) do
+        local key="Req"..attr
+        if output[key]==nil and output[key.."String"]==0 then stats[key]=0 end
+    end
+end
+
+local function evaluateMarket(b, opts, prepared, checkGroups)
     local tab=b.itemsTab
     for _,slotName in ipairs(opts.slots or {}) do
         local slot=tab.slots[slotName]
         if not slot or not tab.items[slot.selItemId] then return {error="empty_slot"} end
     end
-    local plan
-    if opts.profile then
+    local plan=prepared and opts.resolvedProfile
+    -- prepareAnalysis already selected the config, active skill and stat
+    -- set. Selecting them again can silently revert the requested part.
+    if not prepared and opts.profile then
         local err=selectSkill(b,opts)
         if err then return {error=err} end
         local _,index=fields(b)
@@ -58,7 +69,7 @@ local function evaluateMarket(b, opts)
         configure(b,plan.settings)
         plan.unmet=mechanics.check(plan,b.calcsTab.mainOutput)
         if plan.unmet and opts.profile~="baseline" then return {error=plan.unmet} end
-    elseif opts.skill or opts.group then
+    elseif not prepared and (opts.skill or opts.group) then
         local selected
         for i,group in ipairs(b.skillsTab.socketGroupList) do
             local gem=group.gemList[1]
@@ -75,15 +86,16 @@ local function evaluateMarket(b, opts)
         b.configTab.input.bannerPlanted=false
         b.configTab:BuildModList()
     end
-    if not plan or opts.noBanner then
+    if not prepared and (not plan or opts.noBanner) then
         b.buildFlag=true
         frame()
     end
     local h=heroSnapshot(b)
     if plan then h.hero.profile=plan end
     if opts.group and h.hero.group~=opts.group then return {error="wrong_skill_group"} end
-    if not plan and opts.skill and not opts.group and h.hero.skill~=opts.skill then return {error="wrong_skill_part"} end
+    if not prepared and not plan and opts.skill and not opts.group and h.hero.skill~=opts.skill then return {error="wrong_skill_part"} end
     local output={hero=h.hero,base=h.stats,queries={},trials={}}
+    if prepared then fillZeroRequirements(output.base,b.calcsTab.mainOutput) end
     if opts.jobs then
         local file=io.open("Data/QueryMods.lua","rb")
         if not file then return {error="missing_query_mods"} end
@@ -126,40 +138,128 @@ local function evaluateMarket(b, opts)
     local selectMods=opts.swaps and tradeSelectors()
     local selectors={}
     local original=copyTable(tab.items,true)
+    local function unknownMods(item,unknown)
+        local lines={item.implicitModLines,item.explicitModLines,item.enchantModLines}
+        if prepared then lines[4]=item.runeModLines end
+        for _,list in pairs(lines) do
+            for _,line in ipairs(list) do
+                if not line.modList or line.extra or (prepared and line.disabled) then
+                    table.insert(unknown,line.line or "?")
+                end
+            end
+        end
+    end
+    if prepared then
+        output.replacedWarnings={}
+        local checked={}
+        for _,group in ipairs(opts.swaps or {}) do
+            for _,swap in ipairs(group) do
+                local slot=tab.slots[swap.slot]
+                if slot and not checked[swap.slot] and original[slot.selItemId] then
+                    local mods={}
+                    unknownMods(original[slot.selItemId],mods)
+                    checked[swap.slot]=true
+                    while #mods>6 do table.remove(mods) end
+                    if #mods>0 then output.replacedWarnings[swap.slot]=mods end
+                end
+            end
+        end
+    end
+    local calcs=b.calcsTab.calcs
+    local fullDps=false
+    for _,key in ipairs(opts.metrics or {}) do
+        if key=="FullDPS" or key=="FullDotDPS" then fullDps=true end
+    end
+    local function calculate()
+        wipeGlobalCache()
+        if not prepared then
+            b.calcsTab:BuildOutput()
+            return b.calcsTab.mainEnv
+        end
+        -- A fresh calculator environment per package keeps calculations
+        -- independent and avoids GUI reconciliation of equipped slots and
+        -- generated skill groups. Finalists are re-equipped from fresh XML.
+        local env
+        if fullDps then
+            env=calcs.buildOutput(b,"CALCULATOR")
+        else
+            env=calcs.initEnv(b,"CALCULATOR")
+            env.triggerSourceCache={}
+            calcs.perform(env)
+        end
+        local skill=env.player.mainSkill
+        local effect=skill.activeEffect
+        local set=effect.statSet and effect.statSet.index
+        local flags=(effect.statSet or {}).skillFlags or skill.skillFlags or {}
+        assert(not flags.disable and env.weaponSet==prepared.weaponSet and
+            b.configTab.activeConfigSetId==prepared.config and b.mainSocketGroup==prepared.group and
+            skill.socketGroup==b.skillsTab.socketGroupList[prepared.group] and
+            effect.grantedEffect.id==b.calcsTab.mainEnv.player.mainSkill.activeEffect.grantedEffect.id and
+            skill.skillPart==prepared.part and set==prepared.statSet)
+        return env
+    end
+    local function readStats(env)
+        local stats={}
+        local values=env.player.output
+        for _,key in ipairs(opts.metrics) do
+            local v=values[key]
+            if type(v)=="boolean" or (type(v)=="number" and math.abs(v)<math.huge) then stats[key]=v end
+        end
+        if prepared then fillZeroRequirements(stats,values) end
+        return stats
+    end
     local function trial(replacements)
-        local names,unknown,links={},{},{}
+        local names,unknown,links,touched={},{},{},{}
         for _,swap in ipairs(replacements) do
-            local id=tab.slots[swap.slot].selItemId
+            local slot=tab.slots[swap.slot]
+            local id=slot.selItemId
+            if prepared then
+                assert(not (slot.nodeId and not b.spec.allocNodes[slot.nodeId]) and not touched[id])
+                touched[id]=true
+            end
             local item=new("Item"):Item(swap.raw)
-            assert(original[id] and item.base and item.name and tab:IsItemValidForSlot(item,swap.slot))
+            assert(original[id] and item.base and item.name and (prepared or tab:IsItemValidForSlot(item,swap.slot)))
             item.id=id
             item:BuildModList()
+            -- A borrowed weapon set references the same item IDs. Updating
+            -- the item by ID covers both the source and the selected set.
             tab.items[id]=item
             local req=item.requirements or {}
             assert(math.max(req.level or 0,req.runeLevel or 0)<=b.characterLevel)
             table.insert(names,item.name)
             selectors[swap.raw]=selectors[swap.raw] or selectMods(item,swap.raw)
             table.insert(links,selectors[swap.raw])
-            for _,list in ipairs({item.implicitModLines,item.explicitModLines,item.enchantModLines}) do
-                for _,line in ipairs(list) do
-                    if not line.modList or line.extra then table.insert(unknown,line.line or "?") end
+            unknownMods(item,unknown)
+        end
+        if prepared then
+            -- CALCULATOR retains the original item-granted groups. A swap
+            -- cannot keep the source item, even if it grants a namesake.
+            local main=b.skillsTab.socketGroupList[prepared.group]
+            if main and main.sourceItem and touched[main.sourceItem.id] then
+                return {error="lost_trade_group"}
+            end
+            -- Validate after installing the whole package so the off hand
+            -- sees the proposed main hand regardless of input order.
+            for _,swap in ipairs(replacements) do
+                local slot=tab.slots[swap.slot]
+                assert(tab:IsItemValidForSlot(tab.items[slot.selItemId],swap.slot))
+                local off=tab.slots[swap.slot:gsub("^Weapon 1","Weapon 2")]
+                if off and off~=slot and original[off.selItemId] then
+                    assert(tab:IsItemValidForSlot(tab.items[off.selItemId],off.slotName))
                 end
             end
         end
-        wipeGlobalCache()
-        b.calcsTab:BuildOutput()
-        local env=b.calcsTab.mainEnv
+        local env=calculate()
+        if checkGroups then
+            local err=checkGroups(env,touched)
+            if err then return {error=err} end
+        end
         assert(env.weaponSet==h.hero.weaponSet and env.player.mainSkill.activeEffect.grantedEffect.name==h.hero.skill)
         if plan and not plan.unmet then
-            local unmet=mechanics.check(plan,b.calcsTab.mainOutput) or mechanics.checkSources(plan,b)
+            local unmet=mechanics.check(plan,env.player.output) or mechanics.checkSources(plan,b,env,touched)
             if unmet then return {error=unmet} end
         end
-        local stats={}
-        for _,key in ipairs(opts.metrics) do
-            local v=b.calcsTab.mainOutput[key]
-            if type(v)=="boolean" or (type(v)=="number" and math.abs(v)<math.huge) then stats[key]=v end
-        end
-        return {names=names,stats=stats,unparsed=unknown,selectors=links}
+        return {names=names,stats=readStats(env),unparsed=unknown,selectors=links}
     end
     for _,swaps in ipairs(opts.swaps or {}) do
         local ok,result=pcall(trial,swaps)
@@ -167,12 +267,16 @@ local function evaluateMarket(b, opts)
         table.insert(output.trials,ok and result or {error="incompatible_item_or_skill"})
     end
     if opts.swaps then
-        wipeGlobalCache()
-        b.calcsTab:BuildOutput()
+        local restored=readStats(calculate())
         for _,key in ipairs(opts.metrics) do
-            local actual,expected=b.calcsTab.mainOutput[key],h.stats[key]
+            local actual,expected=restored[key],h.stats[key]
             if type(expected)=="boolean" then assert(actual==expected)
-            elseif type(expected)=="number" then assert(math.abs(actual-expected)<0.01) end
+            elseif type(expected)=="number" then
+                if prepared and (not actual or math.abs(actual-expected)>=0.01) then
+                    return {error="trade_screen_baseline_changed_"..key}
+                end
+                assert(math.abs(actual-expected)<0.01)
+            elseif prepared and actual~=nil then return {error="trade_screen_baseline_changed_"..key} end
         end
     end
     return output

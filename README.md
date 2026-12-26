@@ -19,16 +19,18 @@ and simulate changes. Leave PoB2 and my builds untouched.
 
 1. Check the folder, Git and uv. Follow the repository's Quick start to
    install the server, run setup --home with my folder and run doctor.
+   If I give a custom XML folder, pass --builds to setup, doctor and serve.
    Stop if the version is missing from testedVersions or nativePlatform is not true.
 2. Register pob2 as a stdio server in this client's configuration format.
-   Use the full path to pob2-mcp.exe. Pass serve, --home and my PoB2
-   folder as three separate arguments. Preserve other entries.
+   Use the full path to pob2-mcp.exe and the argument list printed by setup.
+   Preserve other entries.
    Do not run install-live or enable live access, trade or writing.
 3. Tell me how to reconnect. If the tools are available, call pob_status
-   and then pob_builds. Report the version, permissions and build count.
+   first. Check onboarding, call pob_guide with topic "start", then pob_builds.
+   Report the PoB version, serverVersion, access level, issues and build count.
 ```
 
-After reconnecting, try *Call `pob_status` and then `pob_builds`. List my saved builds without changing anything.* Expect `liveEnabled`, `tradeEnabled` and `writable` to be `false`. If the list is empty, check for XML files directly inside `Builds`.
+After reconnecting, try *Check my [connection](#check-the-connection) and list my saved builds without changing anything.*
 
 **Optional [Live and Trade](#trade-search-through-pob).** Close PoB2 first. This step modifies `Modules/Main.lua` and keeps a backup.
 
@@ -36,34 +38,53 @@ After reconnecting, try *Call `pob_status` and then `pob_builds`. List my saved 
 
 ## Quick start
 
-Install from this repository with [uv](https://docs.astral.sh/uv/). Substitute the actual PoB2 folder on your machine.
+Install from this repository with [uv](https://docs.astral.sh/uv/reference/cli/#uv-tool-install).
 
 ```powershell
 git clone https://github.com/nazarovsa/pob2-mcp.git
 cd pob2-mcp
 uv tool install . --python 3.13
-pob2-mcp setup --home "C:\Games\PoB2"
-pob2-mcp doctor
 ```
 
-Running `setup` without a path offers candidate directories. It stores only the chosen location in `%LOCALAPPDATA%\pob2-mcp\home.txt` and prints a client configuration. An explicit `--home` takes precedence over `POB2_HOME` and the saved location.
+If you already have a trusted wheel, you can skip the clone and install the local file with `uv tool install "C:\Downloads\pob2_mcp-0.14.0-py3-none-any.whl" --python 3.13`. Use the actual path and filename.
 
-For a Windows installation, set `--home` to the directory containing the executable. When `installed.cfg` is present the default build folder is `Documents\Path of Building (PoE2)\Builds` under your home directory. Portable installations use `Builds` beside the executable. For redirected Documents or a custom folder, pass `--builds` to both setup and serve. The printed client configuration includes this argument. Check the resolved directory with `doctor`. Live open also checks the directory configured in PoB.
+Choose the directory containing the PoB2 executable. For a portable copy the default XML folder is `Builds` beside the executable. If `installed.cfg` exists the default is `Documents\Path of Building (PoE2)\Builds` under your home directory.
 
-Register this stdio server in your MCP client and reconnect. If the client cannot find the executable, use its absolute path from `Get-Command pob2-mcp`.
+```powershell
+pob2-mcp setup --home "C:\Games\PoB2"
+pob2-mcp doctor --home "C:\Games\PoB2"
+```
+
+An explicit `--home` takes precedence over `POB2_HOME` and the location saved in `%LOCALAPPDATA%\pob2-mcp\home.txt`. Interactive `setup` offers candidate directories when neither `--home` nor `POB2_HOME` is set.
+
+For redirected Documents or a custom XML folder, use the following commands instead. `setup` includes `--builds` in the printed arguments but saves only the PoB2 location. Keep both paths in your client configuration, including when you add optional flags later. Live open also checks the directory configured in PoB.
+
+```powershell
+pob2-mcp setup --home "C:\Games\PoB2" --builds "D:\My Builds"
+pob2-mcp doctor --home "C:\Games\PoB2" --builds "D:\My Builds"
+```
+
+Check that `doctor` reports your XML folder in `builds`, `buildsAvailable=true`, `nativePlatform=true` and a PoB `version` listed in `testedVersions`. Register the printed stdio configuration in your MCP client and reconnect. The following example uses the custom folder. If the client cannot find the executable, use its absolute path from `Get-Command pob2-mcp`.
 
 ```json
 {
   "mcpServers": {
     "pob2": {
       "command": "pob2-mcp",
-      "args": ["serve"]
+      "args": ["serve", "--home", "C:\\Games\\PoB2", "--builds", "D:\\My Builds"]
     }
   }
 }
 ```
 
-Start with a read-only request such as *List my PoB2 builds. For the one I choose, show the selected skill, active configuration and elemental resistances. Leave my files untouched.*
+### Check the connection
+
+1. Call `pob_status` first. Compare `version` (PoB) and `serverVersion` (pob2-mcp) with the installations you chose. With the default connection, expect `access="read-only"` and `liveEnabled`, `tradeEnabled` and `writable` all `false`.
+2. Read `onboarding.capabilities` and `onboarding.availableTools` for this connection. Check `onboarding.issues` and `onboarding.nextSteps` if a feature is unavailable. For detached calculations, check `reports.sources`. A live snapshot needs the Live bridge and `--live`. Live reports need the Trade bridge and `--live --trade`. Reading the guide and calculating reports never submit a market search.
+3. Call `pob_guide` with `{"topic":"start"}` to read the [guide](#planning-a-build-transition) and see its topics. Clients with resource support can also read `pob2://guides/gear`. `onboarding.guide` provides the URI, topics and SHA-256 digest of the starting page.
+4. Call `pob_builds`. If the list is empty, check for valid PoB2 XML files directly in the folder reported by `doctor`.
+
+Only enable optional features on request. For example, try *For the saved build I choose, show the selected skill, active configuration and elemental resistances. Leave my files untouched.*
 
 ## Choose the access level
 
@@ -94,6 +115,7 @@ Reconnect the MCP client after changing the arguments. Check `pob_status.access`
 | `serve --live --trade` | Prepare weights, search through PoB and simulate listings. Build edits stay disabled. |
 | `serve --character` | Inspect and simulate the last character cached by PoB. No account request. |
 | `serve --profiles` | Inspect, suggest and compare combat configurations in an isolated worker. |
+| `serve --planner "C:\Games\BuildPlanner"` | Allow read-only comparisons against local game planner files in one absolute directory. |
 | `serve --profiles --profile-copies` | Also save verified profiles to a new XML. Existing builds and the editor remain untouched. |
 | `serve --live --trade --character` | Also refresh that character through PoB and use the cache as a trade baseline. |
 | `serve --check-updates` | Enable a manual version check against the official GitHub release and master manifest. |
@@ -106,12 +128,38 @@ The server reads XML metadata directly and runs the installed Lua engine in a ch
 
 | Tool | Purpose |
 | --- | --- |
-| `pob_status` | Check the version, bridge and available permissions. |
+| `pob_status` | Check PoB and server versions, the bridge, permissions and [onboarding](#check-the-connection). |
+| `pob_guide` | Read a guide topic and discover the other topics. Starts with `start` by default. |
+| `pob_context` | Verify source revision, configuration, selected effect, weapon set, mechanics, metrics and checks. |
+| `pob_trade_catalog` | Find local trade categories, modifier IDs, prefixes and ambiguities without a market request. |
 | `pob_builds` | List local builds and their SHA-256 digests. |
 | `pob_snapshot` | Read `hero`, `equipment`, `inventory`, `skills`, `passives`, `sets`, `configs` or `stats` from an explicit source. |
 | `pob_nodes` | Search the passive tree by name or ID. Inspect paths and jewel slots. |
 | `pob_calculate` | Evaluate a saved build with optional in-memory changes. |
 | `pob_compare` | Rank up to 32 independent alternatives by one numeric output. Baseline is index 0. |
+| `pob_power_report` | Rank paths or refunds by up to eight stats using the first for ordering. |
+| `pob_compare_builds` | Import a second PoB2 build in memory and inspect seven sections of differences. |
+| `pob_breakdown` | List Calcs keys, then inspect formula lines, tabular entries and radii. |
+| `pob_modifier_sources` | [Trace a native modifier](docs/modifiers.md), conditions, limits, passive effects and isolated bonus probes. |
+| `pob_optimize_jewels` | [Rank joint socket assignments](docs/jewels.md) with equipped, inventory, explicit and cached jewels on one snapshot. |
+| `pob_optimize_socket_paths` | [Compare a new socket and jewel to a passive branch](docs/socket_paths.md) at the same point budget. |
+| `pob_optimize_budget` | [Compare purchases and free changes](docs/budget.md) by budget tier, including weapons, armour, gems, supports, passives and runes. |
+| `pob_trade_recheck` | [Check a shortlist](docs/recheck.md) against new native trade results. Prepare locally, explicitly submit once and poll the receipt. |
+| `pob_weapon_sets` | Check assigned weapon sets, equipped weapons and calculated skill eligibility. |
+| `pob_anoints` | Rank replacements of the current amulet anoint and return recipes. |
+| `pob_test_changes` | Check up to 16 independent bundles against one baseline, with constraint flags. |
+| `pob_support_gems` | Rank support replacements for the selected effect with compatibility checks and cost changes. |
+| `pob_optimize_links` | Evaluate simultaneous replacements across the current support group, with optional locked sockets and cost or stat bounds. |
+| `pob_optimize_tree` | Shortlist common passive routes and recheck actual allocations and refunds across up to three setups. |
+| `pob_optimize_weapon_tree` | Jointly optimize the shared tree and all unlocked weapon pools, or replay a specific plan across them. |
+| `pob_plan_upgrades` | Compare priced items and complete support alternatives within one budget across up to three setups. |
+| `pob_encounter` | Estimate damage and flat resource costs over timed phases using explicit event counts and contact time on one snapshot. |
+| `pob_simulate_rotation` | Replay openers, charge gates, triggered hits, simultaneous effects and expiry chains. Compare costs, timings and seeded damage distributions across weapon trees or support swaps. |
+| `pob_runes` | Replace one rune or soul core in a simulated equipped item and rank the results. |
+| `pob_full_dps` | Inspect contributions to PoB Full DPS, included groups and resource warnings. |
+| `pob_uniques` | Preview default unique templates in one active slot. |
+| `pob_planners` | With `--planner`, list game plans with digests, counts and manual set III hints. |
+| `pob_compare_planner` | With `--planner`, compare a digest-pinned plan to a detached build by nodes, skills or overview. |
 | `pob_save_copy` | Apply changes to a digest-checked source and write a new named XML file. |
 
 For example, pass these arguments to `pob_compare` after replacing the example name. Read `stats` first to choose a metric available for the selected skill.
@@ -128,6 +176,268 @@ For example, pass these arguments to `pob_compare` after replacing the example n
 ```
 
 These scenarios model two assumptions. Check whether the character can inflict shock and sustain it. Damage may describe only one skill part. Inspect resource reservations, attributes and passive point costs before relying on a ranking.
+
+### Detached reports
+
+Check `pob_status.reports` first. All calculation reports use the same `build` selector. The default installation can read saved builds. A character cache requires `--character`, a matching `sha256` and a group or skill. A live build requires `--live --trade` and the latest token. This uses the existing export bridge without a market request. Calculations run in a separate worker, even for an open build. Reports never save, patch PoB or select a GUI tab.
+
+Start with `pob_compare_builds` and check both selections and the active configurations. A target takes a saved name or the complete PoB2 clipboard code in `code`. The latter is decoded locally with a 16 MiB XML limit. A target may also specify `sha256`, `skill` or `group`. No URL, archive or game planner file is fetched or interpreted as a complete PoB build.
+
+```json
+{
+  "build": {"source":"saved", "name":"Current"},
+  "target": {"name":"Reference"},
+  "section":"nodes",
+  "metric":"TotalDPS"
+}
+```
+
+- `overview` reports raw differences between independent setups. Check `config`, custom modifier warnings and skill parts before drawing conclusions. Numeric gaps have different units.
+- `items` and `jewels` try same-slot replacements. Missing slots and inactive weapon sets can prevent an estimate. A replacement still needs a requirements check.
+- `nodes`, `skills`, `supports` and `config` use [CompareTab](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dev/src/Classes/CompareTab.lua) for independent estimates. Nodes exclude travel. A new group is considered alongside existing groups. A support may be appended without removing another one. Missing deltas are unscored. Never add independent effects together.
+
+Use `pob_power_report` to recheck a whole route with the [Tree calculator](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dev/src/Classes/CalcsTab.lua).
+
+```json
+{
+  "build": {"source":"saved", "name":"Current", "group":1},
+  "metrics":["TotalDPS","AverageDamage","TotalEHP","PhysicalMaximumHitTaken"],
+  "distance":3, "scope":"common", "mode":"unallocated", "sort":"per_point"
+}
+```
+
+Choose numeric metrics from the selected skill. `single` is the effect of the node alone and `delta` includes the path. Positive values are gains after the action, including in `allocated` refund mode. Scope `active` also admits specialized paths for the active weapon. Refund estimates exclude mixed point pools and socket dependencies. Check choice nodes separately. Use an English name fragment or numeric ID in `query` to narrow the scan. Pagination applies after ranking. Check `truncated`, `skipped`, selection and warnings before recommending a result.
+
+Run `pob_test_changes` with that same build, a `metrics` list and a `variants` array of action arrays. Each starts from the original build. Check `allocated`, `refunded`, their set numbers, `missing`, attribute and resource flags, and point budgets. This is especially important when PoB automatically adds travel or removes dependent nodes. Use separate calls for mapping and boss conditions.
+
+The optional build overrides `config`, `weapon_set`, `stat_set` and `part` use one-based selections. Inspect `pob_weapon_sets` before selecting a weapon. An explicit `weapon_set` fails if PoB switches away from it. For a hypothetical shared loadout only, `"weapon_set":2, "assume_weapons_from":1, "group_sets":{"8":[2]}` simulates the first set in the empty second set and assigns group 8 to II only. Results echo these assumptions. Nothing is inferred about the player's actual hotkeys. Inspect `pob_breakdown` with no key first, then pass an exact key such as `Life`. The Calcs tab can have a different buff mode from MAIN.
+
+For `pob_anoints`, the baseline includes the current enchant. The preview replaces the first anoint. Check skipped names, recipes, crafting restrictions and prices separately. Some older PoB releases lack individual report APIs. In that case the server returns an explicit unavailable error.
+
+### Combat windows in 0.7.0
+
+Detached reports accept a `combat` object inside each `build`. This includes the selectors in link search, tree search, priced upgrades and encounters. It is separate from configuration profile assumptions and trade overrides. The worker selects the config, weapon set and skill first, then checks the inputs against PoB. Each variant keeps the same conditions. Removing a support removes its modifiers even when its condition stays true. Neither the saved XML nor the open editor is updated.
+
+Use native boolean combat checks or bounded integer counters, up to 24 inputs. `enemyDistance` uses PoB units (10 per metre). The worker accepts `momentumDamage` for a skill with Momentum even when its checkbox is hidden. Only include conditions established for the chosen setup. Inspect `selection.combat` and avoid manually multiplying the resulting damage.
+
+### Moving to 0.14.0
+
+Check `pob_status.onboarding` and call `pob_guide` for the relevant workflow. One packaged skill covers ten topics, including runnable argument shapes with illustrative values. Use `pob_context` before comparing changes. Its suggestions use the selected native effect. If damage comes from another effect, verify the payload and count before interpreting Full DPS.
+
+**Breaking trade API change.** Both search planners now require `build` and `context_id`. Move the selection, profile and overrides inside `build`. Use the exact resolved build and rules from `pob_context`, restoring the same live token locally. Search requires the matching context ID alongside the plan ID. Resolve a fresh context and replan after a source or scenario change. A saved XML remains suitable for offline comparisons. The live market requires a verified live or character context. See the [trade examples](skills/pob2-gear/references/trade.md) and [multi-goal budget](skills/pob2-gear/references/budget.md).
+
+### From burst timing to a purchase decision in 0.13.0
+
+1. Compare complete activations, prorated damage and modeled strikes in `pob_simulate_rotation`. Inspect the strike sources and the moments where the choice changes.
+2. Compare a new socket plus its jewel against ordinary passives with `pob_optimize_socket_paths`. Confirm the points available in game before using a projection.
+3. Give `pob_optimize_budget` completed gear searches and priced alternatives. Check the best free option, achievable upgrades and the next savings threshold. This screen uses static metrics. Replay gear finalists with `pob_optimize_trade` and the same rotation before relying on short bursts.
+4. After confirming the player's search request and budget, use `pob_trade_recheck` to reprice the shortlist. Missing listings remain unconfirmed. Verify availability and the full cost again before buying. No tool makes purchases.
+
+### Trade, jewels and modifier sources in 0.12.0
+
+1. Use [modifier sources](docs/modifiers.md) to identify the relevant native modifiers, applicability and remaining headroom. Check individual global probes in each skill and configuration. Verify actual gear separately.
+2. Use [jewel optimization](docs/jewels.md) to compare free rearrangements and priced jewels across the allocated sockets. Check locked nodes, search coverage, goals and verified placements.
+3. Use `pob_optimize_trade` with the optional `rotation` argument to replay eligible packages. This preserves static constraints and tests complete equipment on the same frozen build. Read the [trade rotation example](#trade-rotation-replay) before using its scores.
+
+### Secondary effects in 0.11.0
+
+`pob_simulate_rotation` accepts optional `triggers` alongside the original actions and rotations. All builds use the same event clock. PoB supplies the selected skill's stats and costs. The caller supplies event timing and conditions. Do not infer a heavy stun per hit, an actual kill rate, or an impact on the chosen enemy from a visible trigger.
+
+The native regression fixture links Despair and [Imminent Doom](https://poe2db.tw/us/Imminent_Doom) in group 1. This example **assumes** the curse gets removed 0.25 seconds after casting. A cast alone cannot establish removal. Both skills share the group. Select the actual effect by its exact name.
+
+```json
+{
+  "seconds": 2,
+  "actions": {
+    "cast": {"mode":"utility","build":{"name":"Example","source":"saved","config":2,"group":1,"skill":"Despair"}},
+    "blast": {"mode":"hit","secondary":true,"free":true,
+              "build":{"name":"Example","source":"saved","config":2,"group":1,"skill":"Doom Blast"}}
+  },
+  "rotations": [{"name":"One removal","opening":["cast"]}],
+  "triggers": {"doom":{"event":"finish","source":"cast","delay":0.25,"effect":"blast"}}
+}
+```
+
+| Event | Required input | Timing |
+| --- | --- | --- |
+| `finish` | `source` | Once after a completed manual action and its grants |
+| `during` | `source`, `attempts` | Equally spaced opportunities during a paid manual use. Last one at its completion, before completion grants. A partial use can trigger. |
+| `tick` | `source`, `interval` | One stream per active persistent instance, starting one interval after creation and strictly before expiry |
+| `expire` | `source` | Once on natural expiry, including any extension. Refresh and eviction cancel pending ticks and expiry. |
+| `at` | `times` | Chronological seconds from the beginning, independent of the player's animation. Use for measured or hypothetical encounter events. |
+
+Rules target an `effect` declared with `secondary:true`. A rule can also grant counters via `gain`, grant flat `life_gain` or `mana_gain`, or extend a running primary. Example fragments for a build with three such actions follow. The fraction and limits here are illustrative.
+
+```json
+{
+  "spawn":{"event":"at","times":[3,3.8,5.5],"effect":"satellite",
+           "extend":{"target":"aura","fraction":0.2,"max_extra":1}},
+  "ground":{"event":"expire","source":"satellite","effect":"pool"},
+  "pulse":{"event":"tick","source":"aura","interval":0.15,
+           "requires":{"buff":1},"chance":0.5,"cooldown":0.1,"effect":"bolt"}
+}
+```
+
+- Each opportunity checks `while_active` and counter thresholds in `requires`, rule cooldown, then `every` and `chance`. Winning the roll starts the rule cooldown. At `delay` seconds later the effect selects its own condition, checks its own cooldown and pays once. A failed payment blocks the proc and all grants. No automatic retries. Source cooldowns, action time and recovery continue. A secondary never switches the active weapon. Its selected build is an explicit snapshot.
+- Secondary player skills must be triggered or triggerable in PoB. A triggerable flag alone requires external evidence. Missing cost fields require an explicit `free:true` assumption. A reported positive cost cannot be waived. Unsupported proxies and recursive chains are rejected. See [PoB trigger handling](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dev/src/Modules/CalcTriggers.lua).
+- A secondary `hit` adds AverageDamage once. Secondary `dps` requires a single independently ticking instance with TotalDPS consistent with AverageDamage × HitSpeed. Secondary `dot` uses TotalDotInstance. Never multiply a proc by the native trigger rate as well. Use `max_active` for overlapping instances (1–16, default 1, oldest replaced). `contact` scales continuous damage only. Set tick eligibility separately. `extend.fraction` and `max_extra` are fractions of the original duration. A missing or expired target cannot be revived.
+- Supply `seed` and `trials` for reproducible time and damage comparisons. The first seeded timeline is returned alongside `distribution` for repeated trials, including mean per-action contributions, status counts and empirical percentiles. Use `deltaMeanDamage` across alternatives. Inspect `procs`, `triggered`, `peakActive`, `instanceSeconds`, `remainingEffects` and `extendedSeconds`. The latter includes extension beyond the window. Trials represent supplied chances only. Stun thresholds, real event frequency, movement, stored uses, target overlap and leech are not inferred.
+- Limits per call are 12 trigger rules, 128 trials, 512 total script executions across comparisons and 120,000 queued events, with at most 12,000 per execution. Overflow fails explicitly. Only timeline display can be truncated.
+
+### Rotation simulator in 0.10.0
+
+Use `pob_simulate_rotation` when you know the intended buttons and want to compute the number of activations that fit. Use `pob_encounter` for pre-counted events. Both use a frozen PoB snapshot. The simulator never sends inputs to the game or changes the build.
+
+The following illustrative setup assumes a successful setup hit grants three removable Frenzy Charges and that the second group has a native three-charge burst. Replace group numbers and conditions with those of the selected build. All actions require one source revision and encounter configuration.
+
+```json
+{
+  "seconds": 8, "checkpoints": [3,5,8], "swap_seconds": 0.1,
+  "actions": {
+    "setup": {
+      "build":{"source":"saved","name":"Example","group":1,"weapon_set":2},
+      "mode":"utility", "gain":{"FrenzyCharges":3}
+    },
+    "strike": {
+      "build":{"source":"saved","name":"Example","group":2,"weapon_set":1,
+               "combat":{"useFrenzyCharges":true,"overrideFrenzyCharges":3}},
+      "mode":"burst"
+    }
+  },
+  "rotations":[
+    {"name":"Empty start","loop":["setup","strike"]},
+    {"name":"Prepared","initial":{"FrenzyCharges":3},"opening":["strike"],"loop":["setup","strike"]}
+  ]
+}
+```
+
+**Clock and activation rules**
+
+- An optional `opening` plays once, followed by `loop` until the window ends. Use a key, `{"wait":0.2}` or `{"action":"strike","on_block":"skip"}` in either. The default `wait` policy waits for cooldown or pool recovery and stops at an unsatisfied counter. `stop` stops immediately and `skip` moves on. An all-skipped loop stalls. No first-use swap. Later set changes take the supplied `swap_seconds`, default zero. No animation cancels or stored cooldown uses.
+- A skill pays flat Life and Mana upfront. Recovery uses a single signed PoB rate throughout the action and until the next starts. Starting pools default to the first setup's unreserved caps. Scripts can set `life` and `mana`. Cap changes may discard excess resources. Incoming damage, leech and automatic on-hit recovery are outside this model. Supply measured `life_gain` or `mana_gain` per completed action if appropriate. Review additional costs in warnings.
+- Timing uses the [PoB offence output](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dev/src/Modules/CalcOffence.lua). Review `timeSource`. The duration of a complete burst is estimated from AverageBurstDamage divided by TotalDPS. WarcryCastTime takes precedence over a cooldown-limited Time. Supply measured `use_time` or `cooldown` where needed. Each `hit` counts one AverageDamage, `burst` one complete AverageBurstDamage and `utility` no damage. All pay once, even if cut short. The separate `linearBurstEstimate` prorates unfinished bursts as a sensitivity check only.
+- `strikeDamage` credits the modeled strikes that have landed by each checkpoint. The [native skill model](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dev/src/Data/Skills/act_str.lua#L24753-L24760) can supply a windup, attack speed and damage ramp. Simultaneous hits share one timestamp. Their combined damage is already included. Review `strikeSource` and `strikeWeightSource`. Equal spacing is an approximation. Unknown counts credit complete bursts only. Use `strike_times` as increasing fractions of an activation and optional `strike_weights` to test measured schedules.
+- `dps` starts a persistent effect on completion using TotalDPS, native Duration or a supplied `duration`, and `contact` between 0 and 1 (default 1). The effect keeps its activation snapshot. Recasting the same socket group replaces the effect. Separate groups can overlap. Do not mix in Full DPS or count the same damage twice.
+
+**Resources and buffs**
+
+- Counters start empty unless supplied in `initial`. `requires` checks a minimum, `spend` consumes upfront and `gain` grants on completion. Declare custom `pools` such as `{"Empowered":{"cap":3,"duration":8}}`. The entire stack expires together and refreshes on gain. Explicit gains assume a successful event. PoB's `facts.produces` alone never credits a resource.
+- Required consuming charge skills pay the selected snapshot's removable count. A different actual count blocks that snapshot. For different charge counts precompute conditional cases with matching `useFrenzyCharges` and `overrideFrenzyCharges` (or Power or Endurance). Use higher thresholds first. The cap excludes minimum charges. A varying removable cap requires separate runs.
+- Native [Glory](https://poe2db.tw/us/Glory) gates use the base skill even for a secondary damage stat set. For example group 8 uses `Glory8`. Gains must be supplied separately for each skill. One gain per completion, at least 0.5 seconds apart per pool. Decay begins 15 seconds after the last gain at two points per second. A non-banner active interval blocks further gains for that skill when duration is known.
+- Each ability can have ordered `conditions` such as `[{"when":{"Empowered":1},"combat":{"conditionEmpowered":true},"spend":{"Empowered":1}}]`. Set the base combat input to false. The first matching threshold selects a recalculated setup and can spend additional counters. `disabled_groups` suppresses other skill groups on the detached copy. A matching case can replace this list with `[]`. PoB flags outside these rules stay fixed. A timer or named counter by itself grants no damage.
+
+**Comparisons and diagnostics**
+
+Pass `alternatives` such as `[{"name":"Tree","tree_plan":<plan>},{"name":"Links","supports":[{"group":2,"gem":3,"name":"Rapid Casting II"}]}]`, replacing the placeholder with a verified plan from `pob_optimize_weapon_tree`. Use supported socket names for the actual skill. Each alternative independently replays the original schedules. Check tree point warnings, setup changes, `status`, `blocked`, `started`, `completed`, `firstCompletion`, `resources`, `checkpoints` and `timeline` before using damage deltas. A blocked or life-depleted run can still contain damage. Damage per second uses the entire requested window.
+
+Limits are 12 actions, four scripts, two alternatives, 30 distinct native calculations including alternatives, 600 seconds and 1,500 steps per script. Timeline truncation only limits displayed events. A missing calculation or timeout fails the comparison. Treat results as conditional until event timing and availability have been checked in play.
+
+### Example for pob_encounter
+
+Suppose a skill delivers one complete series in the opening two seconds. A second skill stays on the target for three of the next five seconds. The following example assumes that group 1 has Momentum and a multi-hit burst. Substitute the actual groups and configurations.
+
+```json
+{
+  "evidence": "assumed",
+  "phases": [
+    {"name": "Opening", "seconds": 2, "actions": [
+      {"build": {"source": "saved", "name": "Example", "group": 1, "combat": {"momentumDamage": true}},
+       "mode": "burst", "events": 1, "paid_uses": 1}
+    ]},
+    {"name": "Sustain", "seconds": 5, "actions": [
+      {"build": {"source": "saved", "name": "Example", "group": 2},
+       "mode": "dps", "active_seconds": 3, "paid_uses": 1}
+    ]}
+  ]
+}
+```
+
+Phases are consecutive and include downtime. Use separate phases when buffs change. Actions in the same phase share an enemy configuration and can overlap. Use each socket group once per phase. All actions require the same build and revision. The worker reloads its snapshot for each distinct setup. Limits are eight phases, six actions per phase, sixteen total actions and one hour.
+
+| Mode | User-supplied quantity | Native basis |
+| --- | --- | --- |
+| `hit` | `events` counts hit attempts | `AverageDamage` already accounts for hit chance |
+| `burst` | `events` counts completed series | `AverageBurstDamage` includes the average repeated hits |
+| `dps` | `active_seconds` counts time on target | `TotalDPS` for one selected effect |
+| `utility` | Only `paid_uses` | No damage contribution |
+
+Use `paid_uses` for the number of upfront payments in each phase, including zero for an effect already running. The report applies flat Life and Mana costs once per payment. It takes the phase recovery rate from `recovery_from` (one-based, default 1), preferring NetRegen to RegenRecovery. Missing values remain unknown. `extraRecoveryPerSecond` describes the average uncovered cost under these assumptions. Review costs and timings separately for channelled, percentage and other resources. The estimate omits pool caps, incoming hits, additional on-hit and leech recovery, and charge generation. It cannot certify sustain or cooldown feasibility. Use `observed` only for counts and timing obtained from play.
+
+### Optimization in 0.6.0
+
+These three read-only reports use the same local PoB engine. No prices are fetched and no changes are saved. The reports assume the selected combat configuration. Keep map and boss conditions separate and check resource sustain, activation requirements and trigger rates in game.
+
+**Whole support groups.** For `pob_optimize_links` the first metric is maximized. Omit `sockets` to try all enabled socketed supports. Provide a list of replaceable gem positions to lock everything else. The main gem is position 1. Existing gem instances retain levels and quality. New supports use the PoB default level and zero quality.
+
+```json
+{"build":{"source":"saved","name":"Example","group":1},"metrics":["TotalDPS","TotalEHP"],"sockets":[2,3],"candidates":["Rapid Casting I","Rapid Casting II","Controlled Destruction","Pierce II"],"minimum":{"TotalEHP":500},"maximum":{"ManaCost":50}}
+```
+
+- In specified mode, give up to 32 exact English names. The pool also contains the existing supports. The calculator chooses which positions to replace and which new gems to insert. One ordering is tested per distinct combination. `exhaustive` only refers to this pool, the chosen sockets and `max_changes`. The current setup appears separately in `baseline`.
+- In automatic mode omit `candidates`. The first pass tries each candidate in a single position, preferring a matching family. A second pass recomputes combinations of the shortlisted gems. A gem that only works after another swap may be missed. Repeat with explicit candidates for those interactions. `exclude` only blocks new gems.
+- The default protects area radius, duration and cooldown. Use `allow_tradeoffs=true` to inspect sacrifices. Bounds can refer to metrics or reported costs. A call stops after `max_trials` (default 1500, maximum 3000) or its time allowance. Inspect `screenedOut`, `shortlist`, `checked`, `planned`, `exclusions`, `truncated` and `improved`. Replay the returned `changes` together in a single `pob_test_changes` variant.
+
+**Common passive points.** With `pob_optimize_tree`, pass 0–3 available `points` and a `max_refund` of 0–3. One common route up to three points long is tested per proposed change. Both budgets cannot be zero. This example spends one assumed free point and allows one refund.
+
+```json
+{"build":{"source":"saved","name":"Example","group":1},"points":1,"max_refund":1,"metric":"TotalDPS","additional":[{"build":{"source":"saved","name":"Example","group":2,"config":2},"metric":"AverageHit","weight":2}],"protect":[1234],"rules":{"minimums":{"Life":1000}}}
+```
+
+Identify essential nodes with `protect`. The search excludes choices, sockets, keystones and specialized paths. Power Report estimates select up to 12 packages. Each proposal is replayed in every setup on one frozen snapshot. Read actual point changes, per-goal deltas, warnings and rejected counts. A weighted gain can hide a loss on one setup. Verify free points and existing overspend warnings before changing the tree.
+
+**Shared and specialized routes in 0.9.0.** Use `pob_weapon_sets` first. Choose one meaningful skill, stat and configuration per unlocked set. Use `pob_power_report` with `scope="weapon"` to inspect paths for just that set, including specialized branches starting at shared nodes. Use `pob_optimize_weapon_tree` for combined swaps. This illustrative setup prioritizes clearing, then boss damage, then the speed of a utility attack.
+
+```json
+{
+  "goals": [
+    {"build":{"source":"saved","name":"Example","weapon_set":1,"group":1,"config":2},"metric":"AverageHit","weight":2},
+    {"build":{"source":"saved","name":"Example","weapon_set":2,"group":2,"config":1},"metric":"TotalDPS","weight":3},
+    {"build":{"source":"saved","name":"Example","weapon_set":3,"group":3,"config":1},"metric":"Speed","weight":1}
+  ],
+  "points":0, "distance":3, "max_refund":2, "protect":[1234], "candidates":8
+}
+```
+
+- Omit the third goal on a two-set character. Use the same source revision throughout. Borrowing weapons and changing group assignments are explicit simulations. The engine needs native weapon-set paths, tested on PoB 0.28.1. Results reflect the selected skill and conditions in each set.
+- Pool 0 is shared. Total cost is shared points plus the largest paid weapon pool. For example, 90 shared and 27/30/30 weapon points cost 120. Adding three points to I costs zero additional total points. `budget.native` retains [PoB counters](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dev/src/Classes/PassiveSpec.lua) including free weapon masteries. `budget.bySet` excludes nodes that never contributed to ordinary point expenditure. `roomAtCurrentCost` is conditional on the loaded tree being legal.
+- `points` allows 0–3 additional confirmed points of total spend. `budget.limit` estimates available points from level, act milestones and ExtraPoints. Check quest completion. Only use `bonus_points` for verified earned points missing from this estimate. It adjusts the ceiling and grants no automatic spend. Already over budget? The search permits cost-neutral changes for review and cannot increase the gap.
+- `distance` (1–3) and `max_refund` (0–3) apply separately to pool 0 and each set. `lock_common` leaves pool 0 alone. Protect enabling passives by ID. Automatic search mixes local paths, pairs of branches and refunds. It excludes sockets, ascendancies, choices, keystones and grants. Shortlisting is heuristic. The server runs up to three isolated workers in parallel and reloads the same XML for every finalist in every set. An incomplete replay returns no ranking.
+- Read `goals[].coverage`, `verified`, `rejected`, `rows`, `review` and `noRefund`. Each plan stands on its own. Score is the weighted mean of percentage changes. Each goal accepts `rules` and `max_loss_percent`. Default review flags include unconfirmed points, any goal or EHP loss, lower maximum charges, shorter duration, smaller radius and longer cooldown. `max_ehp_loss_percent` defaults to zero. Review conditional mechanics, charge generation and attributes. An exact route still depends on the assumptions used.
+- Replay by passing returned `plan` objects in `plans` to this same tool, with the original goals and bounds. Each plan contains `refund` (all IDs including dependents) and `add` (ordered `{"id":123,"set":2}` steps). A transfer explicitly refunds and re-adds a branch in its new pool. `allocated[].from` identifies the linked anchor PoB used. Replay also reports neutral or negative results. No live editing or planner writes.
+
+**Priced packages.** With `pob_plan_upgrades`, use one to three `goals` referring to the same saved build, cached character or live token. Vary groups, stat sets, configurations and weights. Supply one option per listing or whole set of support changes, priced in one currency. This illustrative price is arbitrary.
+
+```json
+{"goals":[{"build":{"source":"saved","name":"Example","group":1},"metric":"TotalDPS"}],"budget":5,"currency":"div","options":[{"key":"support-A","cost":1,"changes":[{"op":"skill","group":1,"gem":2,"name":"Rapid Casting II"}]}]}
+```
+
+Use the complete item text or an inventory ID for an equip change. Take a support alternative directly from a verified `pob_optimize_links` row. Include a goal for every changed support group. Reusing an option key fails validation. Alternatives aimed at the same slot or group are mutually exclusive. Include free options at cost zero. At most ten options and sixteen affordable packages can be compared. `max_picks` defaults to two and can range from one to three.
+
+Each package is recalculated in every setup. By default no goal, duration, radius or cooldown may deteriorate. A goal can explicitly permit a `max_loss_percent`. Weights indicate priorities across percentage changes. The resulting score is dimensionless. Read `frontier` for the cheapest improvements at successive score levels and `rejected` for constraints. A timeout returns no ranking. Verify live trade prices separately.
+
+### Single-slot reports and planner comparisons
+
+For `pob_support_gems` choose a group and the one-based gem index to replace. The example below assumes the second gem is a support. Check the effect first. Meta skills can contain other active gems in later positions. In `pob_optimize_budget`, pass only the existing active gem position plus level or quality for those effects. A named replacement requires a real support position. Omitting `socket` in the support search assumes an unlocked free socket. A full group requires an explicit replacement.
+
+```json
+{"build":{"source":"saved","name":"Example","group":1},"socket":2,"metrics":["TotalDPS","TotalEHP"],"limit":10}
+```
+
+Inspect the old gem, exclusions, resource costs and flags for side effects like a longer cooldown. Repeat for other skill parts and check the final combination with `pob_test_changes`. The first metric controls ordering. Check `truncated` before treating any scan as complete.
+
+For `pob_runes`, use the exact equipped slot name from PoB and the one-based socket number. The default `kind="runes"` includes both runes and soul cores. To restrict to cores, use the following arguments.
+
+```json
+{"build":{"source":"saved","name":"Example"},"slot":"Weapon 1","socket":1,"kind":"SoulCore","metrics":["TotalDPS","Life"]}
+```
+
+For `pob_uniques`, omit `socket` and `kind`. Inspect the default variant and verify actual item rolls, sockets, requirements, availability and price separately. These tools run locally without contacting trade.
+
+For `pob_full_dps`, omit both group lists to read the current selections. Use `build.full_dps_groups` such as `[1,3]` to carry an explicit list into a report and subsequent optimization. The single-call `groups` argument still works alone. Inspect the returned effects and counts. Check overlap, cooldowns and trigger rates before using the total. Full DoT and burst are separate measures.
+
+For a game plan, start with `pob_planners`. Pass a returned `filename` and `sha256` with `build` to `pob_compare_planner`. Inspect `overview`, then request `section="nodes"` and `section="skills"`. The optional directory accepts direct UTF-8 `.build` files up to 2 MiB. A changed file requires a fresh digest. A PoB engine without native ImportTree and ImportSkills reports `planner_import_unavailable`. Review duplicates, unresolved attributes, disconnected paths and any manual set III hints. A game plan alone cannot supply the author's equipment, DPS or configuration.
+
+Some local exports use the note `Только III · вручную` on a shared node or a plain Russian attribute hint such as `Сила +5`. The report keeps the encoded assignment, shows the hint separately and counts matches with the base in `tree.manualSetMatches` and `tree.manualAttributeMatches`. A structural difference can reflect this encoding even when the player's allocation matches the hint.
 
 ### Combat configurations
 
@@ -164,7 +474,7 @@ The resolver recognizes structured charge grants, selected hit conversions, reso
 
 Overrides accept visible `adjustable` switches and bounded integer counts. For a charge count, use the field reported by `mechanics.charges[resource].override` within its limits. A positive count enables its parent switch. Explicit charge inputs assume an independent source. Quest choices, custom text and unknown limits cannot be set this way.
 
-With profiles enabled, both trade planners accept a `profile` plus optional flat `overrides` for that profile. A review without a profile keeps the plan settings. To re-evaluate the same cached listings under different conditions, call `pob_trade_review` with the run ID and the new profile and overrides. This does not submit another search or change the original query.
+Resolve `build.profile` and a flat `build.overrides` with `pob_context` before either trade planner. A review keeps the bound profile and rules. To evaluate cached listings under different conditions, make a separate goal for the same source revision in `pob_optimize_trade` or `pob_optimize_budget`.
 
 ### Character cache and build constraints
 
@@ -178,7 +488,7 @@ On 0.27.0 and 0.28.1 the worker uses the native quest nodes. It resolves choices
 
 On 0.26.0 the worker maps known 1.0 quest passives to equivalent configuration controls when `quest_stats` lacks campaign lines. Both paths affect detached imports and trade plans built from them. They leave the open editor and saved XML unchanged. See [the import issue](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/issues/2835) and the [RePoE data export](https://github.com/repoe-fork/dat-export).
 
-Use `rules` with `pob_character`, `pob_calculate`, either trade planner or `pob_trade_review`. Omitting the argument preserves the previous checks. An empty object checks elemental caps, attributes and resources. A chaos shortfall is reported on the baseline. A replacement must keep chaos capped if it was capped, otherwise it must preserve or improve the current total. Use `{"resists":{"Chaos":"cap"}}` to always require the cap.
+Use `rules` with `pob_character`, `pob_calculate` or `pob_context`. Pass the same rules to a trade planner. `pob_trade_review` inherits them from the plan. An empty object checks elemental caps, attributes and resources. A chaos shortfall is reported on the baseline. A replacement must keep chaos capped if it was capped, otherwise it must preserve or improve the current total. Use `{"resists":{"Chaos":"cap"}}` to always require the cap.
 
 - `resists` maps Fire, Cold, Lightning and Chaos to `"cap"`, `"ignore"` or a minimum uncapped value. Chaos Inoculation exempts chaos resistance. Losing it during a simulation is flagged. One life alone never implies immunity.
 - `mana` and `spirit` accept `"auto"`, `"required"` or `"ignore"`. Zero pools are valid in auto mode. Negative unreserved values need investigation. Use `"life":"one"` to require one life.
@@ -186,7 +496,9 @@ Use `rules` with `pob_character`, `pob_calculate`, either trade planner or `pob_
 
 ### Planning a build transition
 
-The [gear review skill](skills/pob2-gear/SKILL.md) is bundled in the wheel. Clients that support MCP resources can read `pob2://guides/gear` even with Live and Trade disabled. For a client with local skills, copy the file to `pob2-gear/SKILL.md` under its skills directory. The server never installs or overwrites client skills.
+The [gear review skill](skills/pob2-gear/SKILL.md) is bundled in the wheel. Read it with `pob_guide` even with Live and Trade disabled. Choose a topic from `pob_status.onboarding.guide.topics` and pass it as `topic` or read `pob2://guides/gear/{topic}` in a client that supports MCP resources.
+
+Local skill installation is optional. Copy the entire [pob2-gear directory](skills/pob2-gear), including `references`, into your client's skills folder. If you have only the installed wheel, copy the contents of `pob2_mcp/gear_guide` into a folder named `pob2-gear` there. Review local changes before updating a copy. The server never installs or overwrites client skills.
 
 The guide starts with the target build and its required mechanics. It compares the target tree on the player's equipment with the current character, then tests complete, playable stages. Each stage includes the cost of dependencies, remaining budget, trade-offs and what to save for. A market search still requires a player request. A suggested workflow does not change MCP permissions.
 
@@ -243,18 +555,68 @@ Open PoB2, sign in through PoB and load a character with an imported league. Clo
 
 On a live timeout, check that the correct portable copy is running with its own folder as the working directory. Restore the window if minimized. The bridge keeps processing frames when another window has focus, with a 100 ms background delay. An optional `lastBridgeEvent` records the last state transition and its file timestamp. `started` means the bridge reached a frame, `background_unavailable` means the idle worker failed to start, `active` means the bridge claimed a ticket, and `claim_failed` indicates a file access problem. An old marker can outlive the process.
 
-1. **Prepare locally.** Read the live equipment and stats with `pob_snapshot`. Call `pob_trade_weights` with exact equipped slot names, one to eight positive stat weights, a budget and currency (`div`, `ex` or `c`). Optionally pass an active gem name in `skill` and a `minimums` object mapping trade stat IDs to positive values. Here is a two-ring example.
+1. **Prepare locally.** Read the live equipment and stats with `pob_snapshot`. Resolve `pob_context`, then pass its `build`, `rules` and `contextId` as `build`, `rules` and `context_id`. Restore the same live token in the returned build. Call `pob_trade_weights` with exact equipped slot names, one to eight positive stat weights, a budget and currency (`div`, `ex` or `c`). Optionally pass `minimums` mapping trade stat IDs to positive values. Replace the illustrative identifiers and build below with the resolved values.
 
    ```json
-   {"slots":["Ring 1","Ring 2"],"weights":{"Life":1},"budget":2,"currency":"div"}
+   {"build":{"source":"live","token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","group":2,"config":1,"weapon_set":1,"profile":"boss"},"context_id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","rules":{},"slots":["Ring 1","Ring 2"],"weights":{"Life":1},"budget":2,"currency":"div"}
    ```
 
    The server runs PoB's Find Best generator against a detached copy of the active sets, including unsaved edits. This needs the local `Data/QueryMods.lua` file. Inspect the returned league, baseline, filters and `submitted=false`.
    Both planners default to 10 pages per slot, up to 100 listings. Pass an integer `pages` from 1 to 10 to choose a smaller search or specify the limit explicitly. Each page can return up to 10 listings. Inspect `maxItemsPerSlot` before submitting. Larger searches use more native fetch requests and can take longer. The native rate limiter stays active.
-2. **Search once.** Only on an explicit market request, with `live.trade=ready`, pass the returned `plan_id` to `pob_trade_search`. Plans expire after 15 minutes or a live build change. PoB searches slots in sequence with the full price ceiling per slot. The server waits up to 20 seconds by default (`wait_seconds` accepts 0–45). It simulates completed results without equipping or saving anything in the open build.
+2. **Search once.** Only on an explicit market request, with `live.trade=ready`, pass the returned `plan_id` and matching `context_id` to `pob_trade_search`. Plans expire after 15 minutes or a live build change. PoB searches slots in sequence with the full price ceiling per slot. The server waits up to 20 seconds by default (`wait_seconds` accepts 0–45). It simulates completed results without equipping or saving anything in the open build.
 3. **Review.** Pass `run_id` to `pob_trade_review` for pending results or to compare cached listings again. Add `"pair":["Ring 1","Ring 2"]` to test both replacements together under one total budget. A listing cannot fill both slots. You can lower `budget` or set `top` from 1 to 10. Scores use weighted percentage changes from the baseline. Verify item text, relevant skill conditions, fees and availability yourself.
 
 Each ranked result includes an `offers` array. Use each offer's `name`, `cost` and `tradeUrl` to show separate links for both items in a pair. The URL uses PoB's compressed search format and filters by league, base, item level when available and recognized modifier rolls. With fewer than three matched rolls it also filters by the original price. Otherwise it can find a repriced item. The returned cost and budget calculation always reflect the original snapshot. It contains no seller name or login data. Creating a link does not contact the market. A filtered search can match multiple items or none after a sale or price change. Check the name, item details and current price before trading.
+
+#### Trade rotation replay
+
+Pass one or more completed local receipts with the same league and currency. Replace the illustrative run ID and token. Choose groups and measurements for your build. In this example a player manually casts a single-hit ability. Each goal first screens items and complete packages. The selected rotation then determines their final order.
+
+```json
+{
+  "run_ids":["aaaaaaaaaaaaaaaaaaaaaaaa"],
+  "goals":[{"build":{"source":"live","token":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","config":2,"group":1},"metric":"TotalDPS"}],
+  "budget":30,"currency":"div","max_picks":2,"final_limit":8,
+  "rotation":{
+    "seconds":5,"checkpoints":[2,5],"limit":3,
+    "actions":{"cast":{"mode":"hit","build":{"source":"live","token":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","config":2,"group":1}}},
+    "rotations":[{"name":"Sustained","loop":["cast"],"weight":2},
+                 {"name":"Move","loop":["cast",{"wait":0.4}],"weight":1,"max_loss_percent":3}]
+  }
+}
+```
+
+The simulation accepts the action, condition, trigger, pool and seed settings of `pob_simulate_rotation`. Package changes come from validated cache records including required rune replacements. Original groups are tracked across gear swaps for selected, assigned and disabled groups. Loss of skills, supports, constraints or a complete script can exclude a combination even after a successful screen. Timeouts clear the ranking. Replaying a different revision with `allow_stale` is research only.
+
+- Set `rotation.limit` from 1 to 5, default 3. The cap can shrink to keep the control and finalists within 60 native setup calculations and 1,024 script executions. A large static shortlist can miss rotation winners. Check `rotation.checked`, `rotation.untested`, `truncated`, `manualReview` and `rejected`.
+- `rotation.baseline` holds the control. Each finalist has `staticScorePercent` and a list of rotation results. For bursts the score compares summed strike damage at 1, 2, 3, 5, 10, 15 and 30 seconds within the fight, at 85% and 95% of its duration, and at its end. Duplicate times and zero reference damage are excluded. Other scripts use the end time. Added display checkpoints cannot change the ranking. Repeated trials use mean damage at each window.
+- The package score is the weighted mean of script gains. The default allows zero loss per script. Inspect `rotation.belowFloor` for rejected packages and `timingFlags` for sensitivity to the chosen method or window. A `review_timing` decision requires review before recommending a purchase.
+- The default call without `rotation` retains static package scoring. Neither mode sends a trade search or changes the build.
+
+#### Trade packages in 0.8.0
+
+After `pob_trade_review` completes, call `pob_optimize_trade` with one to six cached run IDs. This read-only tool uses the live bridge for a snapshot and revision checks. It never submits, collects or repeats a market request. It requires `--live --trade`. Use the latest live token, or the current character digest with `--character`. Every goal needs the same source revision. Replace the illustrative IDs below with actual results and use the relevant skill groups and configs.
+
+```json
+{
+  "run_ids": ["1234567890abcdef12345678", "fedcba0987654321fedcba09"],
+  "currency": "div",
+  "budget": 50,
+  "max_picks": 3,
+  "goals": [
+    {"build": {"source":"live","token":"0123456789abcdef0123456789abcdef","group":1,"config":3},
+     "metric":"TotalDPS","weight":2},
+    {"build": {"source":"live","token":"0123456789abcdef0123456789abcdef","group":2,"config":4},
+     "metric":"AverageBurstDamage","weight":1}
+  ]
+}
+```
+
+- Every price must be in the same currency. Add fixed fees for purchases with `slot_costs` or `listing_costs` keyed by slot or offer key. Both add to the price. Optional `"runes":{"Helmet":[{"socket":1,"name":"Perfect Iron Rune","cost":0.1}]}` requests that exact socket setup on every shortlisted helmet. The example cost is arbitrary. Only changed sockets cost extra. Check in-game restrictions separately. Prices for setup and runes are caller supplied. The search link targets the item before changes.
+- By default each goal is protected against loss. Set its `max_loss_percent` to allow a specific trade-off. Use `build.combat` for assumptions, including confirmed conditions that are missing in a fresh import. Use `rules` to replace cached constraints. If cached constraints differ, explicit rules are required. The search weights from the original runs do not rank the final packages.
+- The tool checks up to 1,100 distinct slot/listing choices. Each package uses distinct slots and listings. The preliminary screen keeps singles that miss requirements so another item can compensate. Packages contain up to four items, default three. The default `package_limit` is 200 combinations in addition to the singles, maximum 1,000. Larger pools use a bounded selection including low prices, complementary modifiers and several package sizes.
+- The top candidates are fully re-equipped from the original XML in each scenario, default `final_limit` 10 and maximum 16. Read `coverage`, `truncated`, `cache.partial`, `rejected` and `manualReview`. The latter contains options with unmodeled original modifiers or lost item skills. They are excluded from the automatic decision. A complete combination search still has a separate final replay limit. The calculation budget is 160 seconds. A timeout returns no partial ranking.
+- `rows` includes exact simulated changes, costs, budget remaining and filtered search links. The `frontier` lists improvements over cheaper verified options. A score is a weighted mean of percentage changes. Check availability and the actual listing before recommending a purchase. `allow_stale:true` permits historical replay against a changed revision only within the same league and currency. Read the cache age even if the build is unchanged.
 
 #### Trade links across languages
 
@@ -276,10 +638,12 @@ If the connection times out, check `live.tradeRun` and review that run before do
 
 ### Custom trade filters
 
-Use `pob_trade_filters` to prepare a price-sorted search for explicit stat ranges. For example, this plan sets a price ceiling of two divines, requires at least 60 maximum life and ranks the simulated results by Life. Inspect the returned query before calling `pob_trade_search`.
+Use `pob_trade_filters` to prepare a price-sorted search for explicit stat ranges. Replace both sample identifiers and use the exact selection from `pob_context`. For example, this plan sets a price ceiling of two divines, requires at least 60 maximum life and ranks the simulated results by Life. Inspect the returned query before calling `pob_trade_search`.
 
 ```json
 {
+  "build": {"source":"live","token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","group":2,"config":1,"weapon_set":1,"profile":"boss"},
+  "context_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "filters": {
     "Ring 1": {
       "category": "accessory.ring",
@@ -295,7 +659,7 @@ Use `pob_trade_filters` to prepare a price-sorted search for explicit stat range
 
 Each slot accepts a category, optional `base`, optional `pdps` bounds and 1–30 trade stat IDs with `min`, `max` or both. All of the specified stats must match. PoB owns the authenticated request. The tool accepts no URL, seller or account fields.
 
-Both planners default to the live build. For the cached character, pass `character_sha256` from `pob_character` and the selected `skill` or `group`. The bridge checks the character and league. A changed cache invalidates the plan. To avoid competing requests, disconnect any legacy Trader link before using this bridge.
+Both planners require an explicit live or character context. For a cached character resolve `pob_context` with `build.source="character"` and `build.sha256` from `pob_character`. The bridge checks the character and league. A changed cache invalidates the plan. To avoid competing requests, disconnect any legacy Trader link before using this bridge.
 
 ### Optional update check
 
@@ -331,3 +695,11 @@ uv run python -m unittest discover -s tests -v
 ```
 
 The optional integration suite needs a stock installation. It runs synthetic builds headlessly and exercises installation, rollback, live commands, saves and trade simulations in a temporary directory. Network responses in the trade test are synthetic. No game or window automation is involved.
+
+To check an installed wheel over stdio, set both variables below. Use the absolute path to the Python executable in a separate Windows virtual environment containing the wheel for this checkout. The test starts the server with a temporary XML folder and compares its tool catalog, guide and topic resources with the checkout.
+
+```powershell
+$env:POB2_TEST_HOME = "C:\Games\PoB2"
+$env:POB2_WHEEL_PYTHON = "C:\Tests\pob2-wheel\Scripts\python.exe"
+uv run python -m unittest discover -s tests -p test_onboarding.py -v
+```
