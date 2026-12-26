@@ -206,20 +206,33 @@ class IntegrationTests(unittest.IsolatedAsyncioTestCase):
         path.write_text(xml)
         with patch.object(runtime, "worker", side_effect=lambda _: {"hero": {}}):
             self.assertNotIn("questWarning", runtime.evaluate("Example"))
-            runtime.version = "0.27.0"
-            self.assertIn("questWarning", runtime.evaluate("Example"))
+            for runtime.version in ("0.27.0", "0.28.1"):
+                self.assertIn("questWarning", runtime.evaluate("Example"))
             self.assertEqual(path.read_text(), xml)
             path.write_text(xml.replace('activeSpec="2"', 'activeSpec="1"'))
             self.assertNotIn("questWarning", runtime.evaluate("Example"))
+
+    async def test_gear_guide_is_available_without_live_or_trade(self):
+        server = create(Runtime(self.home))
+        guide = next(r for r in await server.list_resources() if str(r.uri) == "pob2://guides/gear")
+        self.assertEqual(guide.mimeType, "text/markdown")
+        parts = list(await server.read_resource(guide.uri))
+        self.assertEqual(len(parts), 1)
+        expected = Path(__file__).parents[1] / "skills" / "pob2-gear" / "SKILL.md"
+        self.assertEqual(parts[0].content, expected.read_text(encoding="utf-8"))
 
     async def test_capabilities(self):
         runtime = Runtime(self.home)
         for live, trade in ((False, False), (True, False), (True, True)):
             server = create(runtime, character=True, live=live, trade=trade, updates=True)
-            for tool in await server.list_tools():
-                if tool.name in {"pob_trade_weights", "pob_trade_filters"}:
-                    pages = tool.inputSchema["properties"]["pages"]
-                    self.assertEqual((pages["minimum"], pages["maximum"], pages["default"]), (1, 10, 2))
+            catalog = {t.name: t for t in await server.list_tools()}
+            for name in ("pob_trade_weights", "pob_trade_filters"):
+                self.assertEqual(name in catalog, live and trade)
+                if live and trade:
+                    pages = catalog[name].inputSchema["properties"]["pages"]
+                    self.assertEqual(
+                        (pages["minimum"], pages["maximum"], pages["default"]), (1, 10, 10)
+                    )
             tools = {t.name: t.annotations for t in await server.list_tools()}
             self.assertTrue(tools["pob_character"].readOnlyHint)
             self.assertTrue(tools["pob_update_status"].openWorldHint)

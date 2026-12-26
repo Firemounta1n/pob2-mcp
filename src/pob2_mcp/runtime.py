@@ -11,12 +11,12 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from .files import atomic, build_path, publish, sha, verify
-from .rewards import legacy_quest_config
+from .rewards import legacy_quest_config, native_quests
 
 PACKAGE = Path(__file__).parent
-VERSION = "0.27.0"
-SUPPORTED_VERSIONS = ("0.26.0", VERSION)
-# Both releases ship the same Main.lua in portable (CRLF) and updater (LF) form.
+VERSION = "0.28.1"
+SUPPORTED_VERSIONS = ("0.26.0", "0.27.0", VERSION)
+# These releases ship the same Main.lua in portable (CRLF) and updater (LF) form.
 ORIGINALS = {
     "1d1cd5dcb767bd2fef78dfdb908183a787ec80a98fe732b344fccf2ecfc514af",
     "7ee33ef0aa97aedf5a953641ce29622abefe94f9329a4392c8b8d2e61cabe5e5",
@@ -161,7 +161,7 @@ class Runtime:
         result = self.worker(dict(name=name, xml=body.decode("utf-8-sig"), **params))
         if "error" in result:
             raise ValueError(result["error"])
-        if self.version.startswith("0.27.") and legacy_quest_config(root):
+        if native_quests(self.version) and legacy_quest_config(root):
             result["questWarning"] = (
                 "Legacy quest settings found without quest nodes on the active tree. "
                 "Check campaign rewards in PoB before relying on these totals."

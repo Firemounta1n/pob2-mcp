@@ -2,7 +2,7 @@
 
 A local [Model Context Protocol](https://modelcontextprotocol.io/) server for [Path of Building Community for Path of Exile 2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2). Ask an MCP client to inspect a build, compare passive or equipment changes using PoB's own calculations, and save a separate variant.
 
-**Target** · 64-bit Windows, Python 3.12+, installed or portable PoB2 **0.27.0** or **0.26.0**. You supply a trusted installation. Standalone calculations work offline. Optional [trade search](#trade-search-through-pob) uses your signed-in PoB session.
+**Target** · 64-bit Windows, Python 3.12+, installed or portable PoB2 **0.28.1**, **0.27.0** or **0.26.0**. You supply a trusted installation. Standalone calculations work offline. Optional [trade search](#trade-search-through-pob) uses your signed-in PoB session.
 
 **Upgrading to [PoB2 0.27.0](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/releases/tag/v0.27.0)** moves campaign rewards to the passive tree. Check older builds for missing quest nodes before comparing stats. When the saved XML contains old quest settings and the active tree has no recognized quest nodes, saved calculations return `questWarning`. The server leaves the original XML alone.
 
@@ -174,7 +174,7 @@ For stats, supply a unique enabled gem name in `skill` or a one-based `group` fr
 
 With Live, Trade and Character enabled, `pob_character_refresh` takes the current live token and asks PoB to refresh its usual cache. It requires a matching character and league in the cache or character list and the open build's last import. This replaces the local API response, even with build edits disabled. Only request a refresh explicitly. Inspect `pob_status.live.characterRefresh` until the matching request completes. If it fails or remains unconfirmed, check the cache before deciding what to do. Never automatically resubmit.
 
-On 0.27.0 the worker uses the native quest nodes. It resolves choices by API ID, including the two identically named Goddess of Justice options, and checks the chosen variants after reloading the XML. `questRewards.source` is `passive_tree` and the keys in `mapped` use the tree's reward names. Check `unresolved` before relying on totals. Unknown choices stay unresolved. The worker never adds legacy configuration bonuses to native nodes.
+On 0.27.0 and 0.28.1 the worker uses the native quest nodes. It resolves choices by API ID, including the two identically named Goddess of Justice options, and checks the chosen variants after reloading the XML. `questRewards.source` is `passive_tree` and the keys in `mapped` use the tree's reward names. Check `unresolved` before relying on totals. Unknown choices stay unresolved. The worker never adds legacy configuration bonuses to native nodes.
 
 On 0.26.0 the worker maps known 1.0 quest passives to equivalent configuration controls when `quest_stats` lacks campaign lines. Both paths affect detached imports and trade plans built from them. They leave the open editor and saved XML unchanged. See [the import issue](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/issues/2835) and the [RePoE data export](https://github.com/repoe-fork/dat-export).
 
@@ -184,7 +184,11 @@ Use `rules` with `pob_character`, `pob_calculate`, either trade planner or `pob_
 - `mana` and `spirit` accept `"auto"`, `"required"` or `"ignore"`. Zero pools are valid in auto mode. Negative unreserved values need investigation. Use `"life":"one"` to require one life.
 - `minimums` sets final numerical thresholds such as `{"EnergyShield":5000}`. Trade planner `minimums` outside `rules` are individual item filters instead. Review returns `baselineFlags` and `excludedByReason`. A rule override applies only to that review.
 
-See the optional [gear review skill](skills/pob2-gear/SKILL.md) for a client workflow.
+### Planning a build transition
+
+The [gear review skill](skills/pob2-gear/SKILL.md) is bundled in the wheel. Clients that support MCP resources can read `pob2://guides/gear` even with Live and Trade disabled. For a client with local skills, copy the file to `pob2-gear/SKILL.md` under its skills directory. The server never installs or overwrites client skills.
+
+The guide starts with the target build and its required mechanics. It compares the target tree on the player's equipment with the current character, then tests complete, playable stages. Each stage includes the cost of dependencies, remaining budget, trade-offs and what to save for. A market search still requires a player request. A suggested workflow does not change MCP permissions.
 
 ### Optional Live bridge
 
@@ -246,7 +250,7 @@ On a live timeout, check that the correct portable copy is running with its own 
    ```
 
    The server runs PoB's Find Best generator against a detached copy of the active sets, including unsaved edits. This needs the local `Data/QueryMods.lua` file. Inspect the returned league, baseline, filters and `submitted=false`.
-   Both planners take an optional integer `pages` from 1 to 10 per slot (default 2). Each page can return up to 10 listings. Inspect `maxItemsPerSlot` before submitting. Larger searches use more native fetch requests and can take longer. The native rate limiter stays active.
+   Both planners default to 10 pages per slot, up to 100 listings. Pass an integer `pages` from 1 to 10 to choose a smaller search or specify the limit explicitly. Each page can return up to 10 listings. Inspect `maxItemsPerSlot` before submitting. Larger searches use more native fetch requests and can take longer. The native rate limiter stays active.
 2. **Search once.** Only on an explicit market request, with `live.trade=ready`, pass the returned `plan_id` to `pob_trade_search`. Plans expire after 15 minutes or a live build change. PoB searches slots in sequence with the full price ceiling per slot. The server waits up to 20 seconds by default (`wait_seconds` accepts 0–45). It simulates completed results without equipping or saving anything in the open build.
 3. **Review.** Pass `run_id` to `pob_trade_review` for pending results or to compare cached listings again. Add `"pair":["Ring 1","Ring 2"]` to test both replacements together under one total budget. A listing cannot fill both slots. You can lower `budget` or set `top` from 1 to 10. Scores use weighted percentage changes from the baseline. Verify item text, relevant skill conditions, fees and availability yourself.
 
@@ -297,7 +301,7 @@ Both planners default to the live build. For the cached character, pass `charact
 
 For automatic bridge recovery, run `install-live` once with this version, including `--trade` if desired. Add `--auto-restore` to `serve --live` with the same trade mode. The server checks at startup and watches local files every ten seconds while running. This feature never starts the PoB updater. It can write `Modules/Main.lua` even with build edits disabled.
 
-Recovery requires the installation receipt, matching stock backup, local manifest and pinned module hashes for the corresponding 0.26.x or 0.27.x release family. It tests a detached build and compiles the replacement before writing. Unknown modules and incompatible updates block recovery. After reconnecting your MCP client, check `pob_status.serverVersion`, `version` and `autoRestore`. If PoB already loaded the stock module, save your work and restart PoB. `remove-live` clears the receipt to prevent reinstallation.
+Recovery requires the installation receipt, matching stock backup, local manifest and pinned module hashes for the corresponding 0.26.x, 0.27.x or 0.28.x release family. It tests a detached build and compiles the replacement before writing. Unknown modules and incompatible updates block recovery. After reconnecting your MCP client, check `pob_status.serverVersion`, `version` and `autoRestore`. If PoB already loaded the stock module, save your work and restart PoB. `remove-live` clears the receipt to prevent reinstallation.
 
 
 Add `--check-updates` to expose `pob_update_status`. Calling it contacts the official PoB2 GitHub repository for release metadata and the master manifest. It sends no build or character data. The local check reports staged operations affecting modified Main or TradeQuery modules. `sameVersionRepair` can explain an Update Ready prompt when the release number is unchanged. The tool never executes the plan or installs updates.

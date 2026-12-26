@@ -18,7 +18,7 @@ from pob2_mcp.filters import SlotFilter
 from pob2_mcp.market import Market
 from pob2_mcp.profiles import ProfileSource, evaluate
 from pob2_mcp.restore import Recovery, pinned_files
-from pob2_mcp.runtime import PACKAGE, Runtime
+from pob2_mcp.runtime import PACKAGE, SUPPORTED_VERSIONS, Runtime
 from pob2_mcp.trade_links import TradeLocale
 from pob2_mcp.worker import run
 
@@ -342,7 +342,8 @@ class NativeTests(unittest.TestCase):
         manifest = rt.home / "manifest.xml"
         initial = manifest.read_bytes()
         release = self.real.version
-        patch = release.removesuffix(".0") + ".1"
+        branch, number = release.rsplit(".", 1)
+        patch = f"{branch}.{int(number) + 1}"
         manifest.write_bytes(initial.replace(release.encode(), patch.encode()))
         guard.check()
         self.assertEqual(rt.version, patch)
@@ -356,8 +357,9 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(rt.recovery["state"], "blocked")
         self.assertEqual(rt.main.read_bytes(), original)
         mod.write_bytes((self.real.home / "Classes/TradeQuery.lua").read_bytes())
-        other = "0.26.0" if release == "0.27.0" else "0.27.0"
-        for mismatch in (other, "0.28.0"):
+        for mismatch in (*SUPPORTED_VERSIONS, "0.29.0"):
+            if mismatch == release:
+                continue
             manifest.write_bytes(initial.replace(release.encode(), mismatch.encode()))
             guard.check()
             self.assertEqual(rt.recovery["state"], "blocked")
@@ -382,7 +384,7 @@ class NativeTests(unittest.TestCase):
         cache.write_bytes(initial)
         current = inspect_character(self.temp, skill="Spark")
         self.assertEqual(current["stats"]["Spirit"], 100)
-        name = "Tattoo of Ngamahu" if self.real.version == "0.27.0" else "Ngamahu's Test"
+        name = "Ngamahu's Test" if self.real.version == "0.26.0" else "Tattoo of Ngamahu"
         self.assertEqual(current["questRewards"]["mapped"][name], 2)
         source = inspect_character(self.temp, current["sha256"], export=True)
         rebuilt = self.temp.worker(source)
@@ -390,8 +392,8 @@ class NativeTests(unittest.TestCase):
         self.assertEqual(cache.read_bytes(), initial)
 
     def test_native_quest_variants(self):
-        if self.real.version != "0.27.0":
-            self.skipTest("Native quest nodes require 0.27.0")
+        if self.real.version == "0.26.0":
+            self.skipTest("Native quest nodes require 0.27.0 or later")
         fixture = character()
         fixture["passives"].update(
             hashes=[64768, 7855, 7753, 22820],
@@ -452,13 +454,13 @@ class NativeTests(unittest.TestCase):
                     "div",
                     3,
                     filters=filters,
-                    pages=10,
                     group=1,
                     profile="mapping",
                     character_sha256=imported["sha256"],
                     rules=Rules(),
                 )
                 self.assertEqual(plan["source"], "character")
+                self.assertEqual(plan["pages"], 10)
                 self.assertEqual(plan["maxItemsPerSlot"], 100)
                 self.assertFalse(plan["submitted"])
                 self.assertNotIn("Fixture", str(plan))
@@ -500,8 +502,9 @@ class NativeTests(unittest.TestCase):
                     for s in ("Ring 1", "Ring 2")
                 ]
                 locale = TradeLocale(language="fr", bases={"Iron Ring": "Bague en fer"})
-                plan = api.prepare(base, jobs, "div", 3, link_locale=locale)
+                plan = api.prepare(base, jobs, "div", 3, link_locale=locale, pages=2)
                 self.assertEqual(plan["pages"], 2)
+                self.assertEqual(plan["maxItemsPerSlot"], 20)
                 for invalid in [0, 11, True, 1.5]:
                     with self.assertRaisesRegex(ValueError, "pages"):
                         api.prepare(base, jobs, "div", 3, pages=invalid)

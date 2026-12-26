@@ -1,9 +1,14 @@
-"""Resolve quest choices for native 0.27 trees and legacy 0.26 configuration.
+"""Resolve quest choices for native 0.27 and 0.28 trees and legacy 0.26 configuration.
 
 PassiveSkills.PassiveSkillGraphId and override Id from the RePoE PoE2 dat export
 (1.0.0.4.3). The 0.26 fallback maps only stat-equivalent configuration options.
 Never infer completion from level, map progression or a default option.
 """
+
+
+def native_quests(version: str) -> bool:
+    return version.startswith(("0.27.", "0.28."))
+
 
 FIXED = {
     34570: "Beira",

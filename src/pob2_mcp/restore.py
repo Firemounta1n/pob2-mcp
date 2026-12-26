@@ -27,6 +27,11 @@ CORE_027 = COMMON | {
     "Classes/ImportTab.lua": "e75462200ced8d9995f4025677b1f7d6041d8476e3d83feceafe223184d39b60",
     "TreeData/1_0/tree.lua": "3fa51abb7bd023dfe6575b714bdd5fa0fbb215ed89b4597a571cbe214d8411b0",
 }
+CORE_028 = COMMON | {
+    "Modules/Build.lua": "fe6dc66a5c12c27933db158d15b1efaff4b467fb13754e1838ea930bb0795919",
+    "Classes/ImportTab.lua": "989b561dfc7374dba16c49eac3de04d16d90e082060597a84d63bd91f27779e2",
+    "TreeData/1_0/tree.lua": "c03a9d305b8113aec2664d7072e75185a91288abf1f72e0dadb0c561f1f9066e",
+}
 TRADE_COMMON = {
     "Classes/TradeQueryRequests.lua": "ccacb6c1d3d0c71a5e4b114d6619da48973a751688075c99170b729b7bfccd9f",
     "Classes/TradeQueryRateLimiter.lua": "ad7a3053821a503829f1349fa7398f0e21c2cb17a5a6ef9b65b8100be0cd5d51",
@@ -39,7 +44,15 @@ TRADE_027 = TRADE_COMMON | {
     "Classes/TradeQuery.lua": "85d230075cc6d7f9342086c71d29504bec3a863beab4f641b04c2a3a0ce5d44d",
     "Classes/TradeQueryGenerator.lua": "cd2e7ce9670abc9593bc700e9925cbb28e248e8157c361f5c6f3529e857d6056",
 }
-PINS = {(0, 26): (CORE_026, TRADE_026), (0, 27): (CORE_027, TRADE_027)}
+TRADE_028 = TRADE_COMMON | {
+    "Classes/TradeQuery.lua": "b75b610e6a615a831e35d2a8628d2496455927d770e9b81345c6084584696443",
+    "Classes/TradeQueryGenerator.lua": "ebebed49ccf23ca2acef1d3d58f7ddfe9bbc067c3d5bdce70150362500669640",
+}
+PINS = {
+    (0, 26): (CORE_026, TRADE_026),
+    (0, 27): (CORE_027, TRADE_027),
+    (0, 28): (CORE_028, TRADE_028),
+}
 
 
 def pinned_files(version, trade):

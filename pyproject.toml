@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pob2-mcp"
-version = "0.3.0"
+version = "0.3.2"
 description = "Local Path of Building 2 calculations and live build editing over MCP"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -14,8 +14,13 @@ classifiers = ["Operating System :: Microsoft :: Windows"]
 [project.scripts]
 pob2-mcp = "pob2_mcp.__main__:main"
 
+[tool.setuptools]
+packages = ["pob2_mcp", "pob2_mcp.gear_guide"]
+package-dir = {"" = "src", "pob2_mcp.gear_guide" = "skills/pob2-gear"}
+
 [tool.setuptools.package-data]
 pob2_mcp = ["*.lua"]
+"pob2_mcp.gear_guide" = ["SKILL.md"]
 
 [tool.ruff]
 line-length = 104
