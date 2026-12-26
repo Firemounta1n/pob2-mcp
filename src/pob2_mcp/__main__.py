@@ -41,6 +41,9 @@ def main():
     )
     parser.add_argument("--character", action="store_true", help="Allow local character cache access")
     parser.add_argument(
+        "--planner", type=Path, help="Allow reading .build files in this absolute folder"
+    )
+    parser.add_argument(
         "--check-updates", action="store_true", help="Offer manual GitHub version checks"
     )
     parser.add_argument("--live", action="store_true", help="Allow an already installed local bridge")
@@ -67,6 +70,8 @@ def main():
         help="Compatibility alias for --access all",
     )
     args = parser.parse_args()
+    if args.planner and args.command != "serve":
+        parser.error("--planner applies to serve only.")
     if args.access and args.command != "serve":
         parser.error("--access applies to serve only.")
     if args.profile_copies and not args.profiles:
@@ -115,6 +120,7 @@ def main():
                 updates=args.check_updates,
                 profiles=args.profiles,
                 profile_copies=args.profile_copies,
+                planner=args.planner,
             )
             if args.auto_restore:
                 from .restore import Recovery

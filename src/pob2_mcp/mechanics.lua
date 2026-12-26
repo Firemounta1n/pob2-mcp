@@ -54,8 +54,12 @@ local function skillFacts(s,group,weaponSet,main)
             if required and type(value)=="number" and value>0 then
                 fact.requires[canonical(required)]=value
             end
-            local blocked=key:match("^cannot_gain_(%a+_charges)_during_skill$") or
-                key:match("^skill_cannot_generate_(%a+_charges)$")
+            local during=key:match("^cannot_gain_(%a+_charges)_during_skill$")
+            local blocked=during or key:match("^skill_cannot_generate_(%a+_charges)$")
+            if during then
+                fact.blockedDuring=fact.blockedDuring or {}
+                fact.blockedDuring[canonical(during)]=true
+            end
             if blocked then fact.blocked[canonical(blocked)]=true end
             local cost,gain=key:match("^consume_([%a_]+)_on_hit_to_gain_x_(%a+_charges)$")
             if cost and gain and type(value)=="number" and value>0 then
@@ -93,6 +97,21 @@ local ailments={
     ArmourBroken="ArmourBreakPerHit",Stunned="HeavyStunBuildupAvg",
 }
 local statusKeys={Parried="parryActive",Empowered="conditionEmpowered"}
+-- A secondary damage stat set can omit the activation gate. Read that
+-- requirement from the base skill without granting any on-hit resources.
+function mechanics.rotation(b)
+    local env=b.calcsTab.mainEnv
+    local s=env.player.mainSkill
+    local fact=skillFacts(s,b.mainSocketGroup,env.weaponSet,s)
+    local effect=s.activeEffect
+    eachStat({grantedEffect=effect.grantedEffect,level=effect.level},function(stat,value)
+        if stat:lower()=="active_skill_requires_x_glory" and type(value)=="number" and value>0 then
+            fact.glory=value
+        end
+    end)
+    fact.banner=not not s.skillTypes[SkillType.Banner]
+    return fact
+end
 local function control(key)
     return statusKeys[key] or "conditionEnemy"..key
 end
@@ -348,11 +367,14 @@ end
 
 -- A swap may remove a granted skill or one of its supports while leaving
 -- the main skill intact. An unchanged config checkbox cannot detect this.
-function mechanics.checkSources(plan,b)
-    local env=b.calcsTab.mainEnv
+function mechanics.checkSources(plan,b,env,touched)
+    env=env or b.calcsTab.mainEnv
     for _,path in pairs(plan.setup) do
         for _,step in ipairs(path) do
             local socket=b.skillsTab.socketGroupList[step.group]
+            if touched and socket and socket.sourceItem and touched[socket.sourceItem.id] then
+                return "lost_source_"..step.effect
+            end
             local found=false
             for _,s in ipairs(env.player.activeSkillList) do
                 if socket and socket.enabled and s.socketGroup==socket and s.activeEffect.enabled~=false

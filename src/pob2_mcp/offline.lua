@@ -42,6 +42,54 @@ local function treeRewards(spec, variants)
     return rewards
 end
 
+-- Replacing an item can remove a granted skill and shift the numeric indices
+-- of unrelated groups. Track the original group objects for this trial only.
+-- Never recover a lost group by matching a name, which can select a duplicate.
+local baselineGroup
+local function anchorAnalysisGroups(b,q,primary,changes)
+    local refs={}
+    local function remember(id)
+        local group=b.skillsTab.socketGroupList[id]
+        if not group then return false end
+        refs[id]={group=group,slot=group.slot,source=group.source}
+        return true
+    end
+    if primary and not remember(primary) then return end
+    for key in pairs(q.group_sets or {}) do
+        if not remember(tonumber(key)) then return end
+    end
+    for _,id in ipairs(q.disabledGroups or {}) do
+        if not remember(id) then return end
+    end
+    for _,change in ipairs(changes) do
+        if change.op=="skill" and not remember(change.group) then return end
+    end
+    return function()
+        local positions={}
+        for i,group in ipairs(b.skillsTab.socketGroupList) do positions[group]=i end
+        for _,ref in pairs(refs) do
+            if not positions[ref.group] or ref.group.slot~=ref.slot or ref.group.source~=ref.source then return end
+        end
+        local opts=copyTable(q,true)
+        if primary then opts.group=positions[refs[primary].group] end
+        if q.group_sets then
+            opts.group_sets={}
+            for key,sets in pairs(q.group_sets) do
+                opts.group_sets[tostring(positions[refs[tonumber(key)].group])]=sets
+            end
+        end
+        for i,id in ipairs(q.disabledGroups or {}) do
+            opts.disabledGroups[i]=positions[refs[id].group]
+        end
+        local mapped=copyTable(changes,true)
+        for _,change in ipairs(mapped) do
+            if change.op=="skill" then change.group=positions[refs[change.group].group] end
+        end
+        if q.supports then opts.supports=mapped end
+        return opts,mapped
+    end
+end
+
 -- Reconstruct each candidate from the same XML. Never poll a live bridge here.
 local function evaluate(changes)
     app.main:SetMode("BUILD", false, request.name, request.xml)
@@ -102,15 +150,77 @@ local function evaluate(changes)
             frame()
         end
     end
+    local full,fullError=anchorFullDPS(b,request.analysis)
+    if fullError then return {error=fullError} end
+    if request.budget then return evaluateBudget(b,request.analysis,changes or {},full) end
     if request.profiles then return evaluateProfiles(b,request.profiles) end
     if request.market then return evaluateMarket(b,request.market) end
     local stats = b.calcsTab.mainOutput
     local before = {ChaosInoculation=stats.ChaosInoculation,
         MissingChaosResist=stats.MissingChaosResist,ChaosResistTotal=stats.ChaosResistTotal}
-    if changes and #changes>0 then
+    local resolveGroups,primary
+    if (request.tradeFinal or full) and changes and (#changes>0 or changes.add or changes.refund) then
+        primary=baselineGroup or request.analysis.group
+        if full and not request.tradeFinal and not request.analysis.group and not request.analysis.skill then
+            for _,change in ipairs(changes) do
+                if change.op=="skill" and change.main then primary=change.group end
+            end
+        end
+        resolveGroups=anchorAnalysisGroups(b,request.analysis,primary,changes)
+        if not resolveGroups then return {error="lost_trade_group"} end
+    end
+    local anchors
+    if changes and request.analysis and (request.analysis.modeName=="weapon_check" or
+        request.analysis.modeName=="rotation" and request.analysis.treePlan) then
+        if changes.add or changes.refund then
+            anchors={}
+            local ok, err=pcall(applyWeaponPlan,b,changes,anchors)
+            if not ok or err then return {error=ok and err or "invalid_weapon_plan"} end
+            frame()
+        end
+    elseif changes and #changes>0 then
+        if request.analysis and (request.analysis.modeName=="purchases" or request.analysis.modeName=="rotation") then
+            for _,a in ipairs(changes) do
+                if a.op=="skill" then
+                    local g=b.skillsTab.socketGroupList[a.group]
+                    local gem=g and g.gemList[a.gem]
+                    local gd=gem and gem.gemData and gem.gemData.grantedEffect
+                    if not gd or not gd.support or not gem.enabled or gd.hidden or gd.fromItem
+                        or gd.fromTree or gem.fromItem or gem.fromTree then return {error="bad_support_socket"} end
+                end
+            end
+        end
         local ok, err = pcall(offlineApply, b, {mode="edit", changes=changes})
         if not ok then return {error=type(err)=="table" and err.code or "invalid_change"} end
         frame()
+    end
+    if request.tradeSetup then return tradeSetup(b,request.tradeSetup) end
+    if request.analysis then
+        local analysis,validated=request.analysis,changes
+        if resolveGroups then
+            analysis,validated=resolveGroups()
+            if not analysis then return {error="lost_trade_group"} end
+        end
+        local result = evaluateAnalysis(b, analysis, validated, full)
+        if request.jewels and not result.error then result=evaluateJewels(b,request.jewels,result,changes) end
+        if anchors then result.anchors=anchors end
+        if request.tradeFinal and not result.error then result.grantedSkills=tradeGrants(b) end
+        if (request.tradeFinal or full) and request.bundles and not result.error and not resolveGroups then
+            baselineGroup=result.selection.group
+        end
+        if resolveGroups and not result.error then
+            local after=resolveGroups()
+            if not after or primary and result.selection.group~=after.group then return {error="lost_trade_group"} end
+            if primary and result.selection.group~=primary then
+                result.resolvedGroup=result.selection.group
+                result.selection.group=primary
+                if result.facts then result.facts.group=primary end
+            end
+        end
+        if request.tradeFinal and not result.error and changes and #changes>0 then
+            verifyTradeItems(b,changes,result.issues)
+        end
+        return result
     end
     if request.query then return offlineNodes(b, request) end
     local result = heroSnapshot(b)
@@ -124,6 +234,31 @@ local function evaluate(changes)
     return result
 end
 
+-- Reload the frozen XML for each distinct selection. Never carry inputs or
+-- borrowed weapon slots from one phase to the next.
+if request.encounter then
+    local rows = {}
+    for _, setup in ipairs(request.encounter) do
+        request.analysis = setup
+        if request.rotationBundle then
+            -- Each setup represents a different button, or an alternate
+            -- state of one. Anchor to its own pre-swap group every time.
+            baselineGroup=setup.group
+            if not baselineGroup then return json.encode({error="missing_rotation_group"}) end
+        end
+        local row = evaluate(request.rotationBundle or setup.treePlan or setup.supports)
+        if row.error then return json.encode(row) end
+        rows[#rows + 1] = row
+    end
+    return json.encode({rows=rows})
+end
+if request.bundles then
+    local rows = {evaluate({})}
+    for _, changes in ipairs(request.bundles) do
+        table.insert(rows, evaluate(changes))
+    end
+    return json.encode({rows=rows})
+end
 if request.variants then
     local rows = {}
     local function score(changes, index)
