@@ -62,6 +62,20 @@ class FirstConnectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("pob_trade_search", onboarding["availableTools"])
         self.assertTrue(any("--trade" in step for step in onboarding["nextSteps"]))
 
+    async def test_trade_receipt_guidance_does_not_submit_or_collect(self):
+        server = create(self.runtime, live=True, trade=True)
+        for state in ("busy", "review_previous_run", "login_required"):
+            hero = {"token": "test", "trade": state, "tradeRun": "a" * 24, "lastLeague": "test"}
+            with patch.object(self.runtime, "live", return_value={"hero": hero}) as live:
+                _, status = await server.call_tool("pob_status", {})
+                live.assert_called_once_with()
+            onboarding = status["onboarding"]
+            self.assertFalse(onboarding["capabilities"]["trade"])
+            self.assertIn("trade_not_ready", onboarding["issues"])
+            advice = " ".join(onboarding["nextSteps"])
+            self.assertEqual("pob_trade_review" in advice, state != "login_required")
+            self.assertEqual("check_id" in advice, state != "login_required")
+
     async def test_unavailable_bridge_even_with_both_flags(self):
         server = create(self.runtime, live=True, trade=True)
         with patch.object(self.runtime, "live", side_effect=RuntimeError("offline")) as live:
@@ -136,6 +150,16 @@ class InstalledWheelTests(unittest.IsolatedAsyncioTestCase):
 
         guide = onboarding["guide"]
         self.assertEqual(guide["uri"], "pob2://guides/gear")
+        route = await self.call(session, "pob_guide", guide["optimization"])
+        self.assertIn("jewels", route["steps"])
+        self.assertIn("second_pass", route["steps"])
+        for tool in catalog:
+            card = await self.call(session, "pob_guide", {"tool": tool.name})
+            self.assertTrue(card["registered"])
+            self.assertEqual(card["example"]["tool"], tool.name)
+            self.assertEqual(card["purpose"], tool.description)
+        disabled = await self.call(session, "pob_guide", {"tool": "pob_trade_search"})
+        self.assertFalse(disabled["registered"])
         resources = (await session.list_resources()).resources
         self.assertIn(guide["uri"], [str(item.uri) for item in resources])
         skill = repo / "skills" / "pob2-gear"

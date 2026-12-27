@@ -56,7 +56,18 @@ def diagnose(runtime, status, tools):
     if status["liveEnabled"] and "live" not in sources:
         steps.append("Snapshot only. Live reports require --live --trade and a trade-enabled bridge.")
     if status["tradeEnabled"] and ready and not trade:
-        issue("trade_not_ready", "Inspect live.trade. Do not retry or enable searches automatically.")
+        if live.get("trade") in {"busy", "review_previous_run"} and live.get("tradeRun"):
+            issue(
+                "trade_not_ready",
+                "No new search. If live.tradeRun matches your authorized search, use "
+                "pob_trade_review with that run_id, even when capabilities.trade is false. "
+                "For a recheck, poll pob_trade_recheck with the original check_id. "
+                "Never submit a second time.",
+            )
+        else:
+            issue(
+                "trade_not_ready", "Inspect live.trade. Do not retry or enable searches automatically."
+            )
     elif trade and not live.get("lastLeague"):
         issue("missing_league", "Confirm the imported league before price checks.")
     if status.get("autoRestore", {}).get("state") == "blocked":
@@ -69,7 +80,13 @@ def diagnose(runtime, status, tools):
         steps.append("Use pob_builds to identify saved XML. Never silently substitute the open editor.")
     try:
         index = guide()
-        hint = {"uri": URI, "topics": index["topics"], "sha256": index["sha256"]}
+        hint = {
+            "uri": URI,
+            "topics": index["topics"],
+            "sha256": index["sha256"],
+            "optimization": {"topic": "optimize"},
+            "exampleLookup": {"tool": "pob_optimize_links"},
+        }
     except (OSError, UnicodeError):
         hint = {"uri": URI, "topics": [], "sha256": None}
         issue("guide_missing", "Check the installed wheel and client skill.")

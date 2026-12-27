@@ -46,7 +46,7 @@ cd pob2-mcp
 uv tool install . --python 3.13
 ```
 
-If you already have a trusted wheel, you can skip the clone and install the local file with `uv tool install "C:\Downloads\pob2_mcp-0.14.0-py3-none-any.whl" --python 3.13`. Use the actual path and filename.
+If you already have a trusted wheel, you can skip the clone and install the local file with `uv tool install "C:\Downloads\pob2_mcp-0.15.0-py3-none-any.whl" --python 3.13`. Use the actual path and filename.
 
 Choose the directory containing the PoB2 executable. For a portable copy the default XML folder is `Builds` beside the executable. If `installed.cfg` exists the default is `Documents\Path of Building (PoE2)\Builds` under your home directory.
 
@@ -220,9 +220,18 @@ Detached reports accept a `combat` object inside each `build`. This includes the
 
 Use native boolean combat checks or bounded integer counters, up to 24 inputs. `enemyDistance` uses PoB units (10 per metre). The worker accepts `momentumDamage` for a skill with Momentum even when its checkbox is hidden. Only include conditions established for the chosen setup. Inspect `selection.combat` and avoid manually multiplying the resulting damage.
 
+### Moving to 0.15.0
+
+A player can start with one sentence, for example *I play this character, have 20 div, should I change gear, gems or passives?* The [upgrade workflow](skills/pob2-gear/references/optimize.md) covers a saved build without any optional access. The same flow supports a matching live hero or cache. Live market submissions still require explicit search permission. No separate skill installation is necessary.
+
+- After `pob_status` call `pob_guide(topic="optimize")`. For one exact example use `pob_guide(tool="pob_optimize_links")`. Every command, including optional actions, has a schema-tested template and result guidance. Registration, readiness and permission are separate.
+- `pob_context` exposes passive point estimates where available. Treat projected points and zero checked combinations as unresolved. Read the [budget decision](skills/pob2-gear/references/budget.md) before ranking purchases.
+- Re-optimize after proposed equipment via the optional [after_equipping parameter](skills/pob2-gear/references/second-pass.md) without a save or a live edit. Compare the entire package on the original. Use the [player answer and progress check](skills/pob2-gear/references/player-answer.md) to identify missing work and explain the result.
+- Reinstall the updated server and reconnect. No new bridge or permissions are required for these additions.
+
 ### Moving to 0.14.0
 
-Check `pob_status.onboarding` and call `pob_guide` for the relevant workflow. One packaged skill covers ten topics, including runnable argument shapes with illustrative values. Use `pob_context` before comparing changes. Its suggestions use the selected native effect. If damage comes from another effect, verify the payload and count before interpreting Full DPS.
+Check `pob_status.onboarding` and call `pob_guide` for the relevant workflow. The 0.14.0 skill covered ten topics, including runnable argument shapes with illustrative values. Use `pob_context` before comparing changes. Its suggestions use the selected native effect. If damage comes from another effect, verify the payload and count before interpreting Full DPS.
 
 **Breaking trade API change.** Both search planners now require `build` and `context_id`. Move the selection, profile and overrides inside `build`. Use the exact resolved build and rules from `pob_context`, restoring the same live token locally. Search requires the matching context ID alongside the plan ID. Resolve a fresh context and replan after a source or scenario change. A saved XML remains suitable for offline comparisons. The live market requires a verified live or character context. See the [trade examples](skills/pob2-gear/references/trade.md) and [multi-goal budget](skills/pob2-gear/references/budget.md).
 

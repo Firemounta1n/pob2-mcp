@@ -469,6 +469,8 @@ local function evaluateAnalysis(b,q,changes,full)
     if result.stats and (mode=="purchases" or mode=="bundles" or mode=="encounter" or mode=="context") then
         fillZeroRequirements(result.stats,b.calcsTab.mainOutput)
     end
+    if (mode=="context" or mode=="power" or mode=="bundles" or mode=="weapons")
+        and b.itemsTab.GetWeaponSetCount then result.pointBudget=weaponPoints(b) end
     result.selection=selection
     result.resolvedFullDpsGroups=resolved
     result.buildWarnings=warnings

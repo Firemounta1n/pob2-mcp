@@ -53,6 +53,12 @@ def describe(runtime, build, character, live_export, metrics=None, rules=None):
         warnings.append("Check included groups with pob_full_dps before optimizing FullDPS.")
     if build.source == "saved":
         warnings.append("Offline source. Never substitute the open editor for market planning.")
+    points = data.get("pointBudget")
+    if points and points["free"] < 0:
+        warnings.append(
+            "Passive estimate is already negative. Reconcile earned points and weapon sets "
+            "before recommending tree or socket changes. Do not invent bonus points."
+        )
     return {
         **info,
         "contextId": key,
@@ -65,10 +71,15 @@ def describe(runtime, build, character, live_export, metrics=None, rules=None):
         "profile": data.get("profile"),
         "metrics": {k: stats[k] for k in names if k in stats},
         "mechanics": summarize_mechanics(data),
+        "pointBudget": points,
         "missing": [k for k in names if k not in stats],
         "flags": violations(stats, rules),
         "warnings": warnings,
         "marketSource": live_export and build.source in {"live", "character"},
+        "marketCheck": (
+            "Source eligibility only. Verify pob_status.onboarding.capabilities.trade, "
+            "matching hero, league and explicit market request before submission."
+        ),
     }
 
 

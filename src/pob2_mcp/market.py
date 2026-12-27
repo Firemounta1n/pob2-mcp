@@ -89,6 +89,26 @@ def batch_options(groups, budget, pair=None):
                 yield [a, b]
 
 
+def review_coverage(jobs, results, rows, pages):
+    """Keep distinct slot samples separate from joint package trials."""
+    slots = {job["slot"]: {"received": 0, "checked": 0, "eligible": 0} for job in jobs}
+    for group in results:
+        slots[group["slot"]]["received"] += len(group["rows"])
+    pairs = {"checked": 0, "eligible": 0}
+    for row in rows:
+        offers = row["offers"]
+        counts = pairs if len(offers) > 1 else slots[offers[0]["slot"]]
+        counts["checked"] += 1
+        if not row["flags"]:
+            counts["eligible"] += 1
+    return {
+        "maxItemsPerSlot": pages * 10,
+        "slots": slots,
+        "pairs": pairs,
+        "note": "The page limit is a ceiling. Eligible rows may still lose a goal. Verify finalists.",
+    }
+
+
 class Market:
     def __init__(self, runtime, store=None, *, allow_character=False):
         self.runtime = runtime
@@ -513,6 +533,9 @@ class Market:
             },
             "checked": len(rows),
             "received": sum(len(g["rows"]) for g in data["results"]),
+            "coverage": review_coverage(
+                plan["jobs"], data["results"], rows, plan.get("pages", LEGACY_PAGES)
+            ),
         }
         if full:
             return result, plan, source, rows, groups, data

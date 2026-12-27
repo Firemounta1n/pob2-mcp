@@ -1,5 +1,18 @@
 # Spending priorities
 
+## Read the decision before the ranking
+
+`current.best` is the strongest affordable positive score. It may still be a poor purchase. `decisionBasis.extraScorePoints` subtracts the best free score (or zero) from it. The default `step_percent` is **5 percentage points of weighted score**. Example — free +10%, paid +13%, difference 3 points. Keep the free path or save. This threshold is adjustable. It is not a DPS gain or an exchange rate.
+
+| decision | Action |
+|---|---|
+| keep / free | Keep current gear or take the verified free option. No paid cost. |
+| save | Explain nextStep, saveFromNow and saveAfterCurrent. The latter assumes buying current.best, even if the decision is to skip it. |
+| review_upgrade | Verify the actual rolls, re-price, [rerun the affected searches](second-pass.md) and check the whole bundle. |
+| manual_review / incomplete / replay_only | Explain the missing evidence. Withhold a paid recommendation. |
+
+`current.left` describes the candidate. When skipping the purchase the player's funds remain intact. Use `current.replay.changes` for the tested affordable candidate, subject to the per-variant limit. For a free alternative reconstruct the exact options by `bestFree.keys`. Do not price an unowned gem at zero. Rank only known costs. Test unpriced changes separately and state the missing price.
+
 Use one current budget and one currency. Choose goals and weights with a clear meaning. Give separate skills or parts their own resolved contexts on one revision. A floor of `max_loss_percent: 0` preserves the primary metric for that goal. Also protect utility, resource availability and defenses. A shortlist is not a proof of the market optimum.
 
 - Use `pob_optimize_budget` for free changes and several price tiers. Include real weapons, armour and jewellery, jewels, gems, supports and rune costs where relevant. Report constraints and gaps in coverage. Replay timed finalists when possible. Keep archived and unparsed offers out of current buying recommendations.
