@@ -38,6 +38,7 @@ def diagnose(runtime, status, tools):
         "liveSnapshot": ready,
         "liveReports": ready and "live" in sources and bool(live.get("trade")),
         "trade": trade and bool(live.get("lastLeague")),
+        "tradeItems": status["tradeEnabled"] and live.get("itemTrade") == "ready",
         "profiles": status["profilesEnabled"],
         "planner": status["reports"]["plannerEnabled"],
     }
@@ -61,6 +62,7 @@ def diagnose(runtime, status, tools):
                 "trade_not_ready",
                 "No new search. If live.tradeRun matches your authorized search, use "
                 "pob_trade_review with that run_id, even when capabilities.trade is false. "
+                "For standalone listings use pob_trade_items_review instead. "
                 "For a recheck, poll pob_trade_recheck with the original check_id. "
                 "Never submit a second time.",
             )
@@ -74,7 +76,8 @@ def diagnose(runtime, status, tools):
         issue("restore_blocked", "Review autoRestore before changing the local installation.")
     steps.append(
         "Match the requested hero and revision before selecting a source. "
-        "Only live or its matching character cache can anchor market requests."
+        "Only live or its matching character cache can anchor gear comparisons. "
+        "For standalone items use pob_trade_items with an explicit league and no build."
     )
     if caps["saved"]:
         steps.append("Use pob_builds to identify saved XML. Never silently substitute the open editor.")

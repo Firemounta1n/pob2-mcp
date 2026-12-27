@@ -5,6 +5,7 @@ import gzip
 import json
 import os
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -136,7 +137,43 @@ if opts.market then
     -- Keep PoB's request queue, rate limiter, search and item parser intact.
     function app:DownloadPage(url,cb,options)
         local response
-        if options.body then
+        if opts.market=="items" then
+            if options.body then
+                local body=json.decode(options.body)
+                local query=body.query
+                assert(body.sort.price=="asc" and query.status.option=="securable")
+                local price=query.filters.trade_filters.filters.price
+                assert(price.option=="divine" and price.max==3)
+                calls=calls+1
+                local stats=query.stats[1].filters
+                if calls==1 then
+                    assert(query.type=="Breach Tablet" and #stats==1)
+                    assert(stats[1].id=="pseudo.pseudo_number_of_uses_remaining")
+                    assert(stats[1].value.min==10)
+                    response={id="fixture",result={"1","2","3","5"},total=4}
+                else
+                    assert(calls==2 and query.type=="Expedition Logbook" and #stats==0)
+                    response={id="fixture",result={"4"},total=1}
+                end
+            else
+                local ids=assert(url:match("/fetch/([^?]+)"))
+                response={result={}}
+                for id in ids:gmatch("%d+") do
+                    local item={name="Test Breach",rarity="Rare",typeLine="Breach Tablet",ilvl=80,
+                        properties={{name="{0} uses remaining",values={{"10",0}},displayMode=3}},
+                        explicitMods={{description="45% increased Quantity of Hiveblood found in Map"}}}
+                    if id=="4" then
+                        item={name="",rarity="Normal",typeLine="Expedition Logbook",ilvl=80}
+                    end
+                    -- Listing 5 disappeared between search and fetch.
+                    if id~="5" then
+                        local price={currency=id=="2" and "chaos" or "divine",amount=id=="3" and 4 or 2}
+                        table.insert(response.result,{id=id,item=item,listing={
+                            price=price,account={name="DO_NOT_INCLUDE"},whisper="DO_NOT_INCLUDE"}})
+                    end
+                end
+            end
+        elseif options.body then
             local query=json.decode(options.body)
             if query.sort.price then
                 assert(query.sort.price=="asc" and query.query.stats[1].type=="and")
@@ -184,7 +221,7 @@ error("test timeout")
     }
     if market:
         item = "Rarity: RARE\nTest Band\nIron Ring\nItem Level: 35\nImplicits: 0\n+10 to maximum Life"
-        data.update(market=True)
+        data.update(market=market)
         data["xml"] = data["xml"].replace(
             "</PathOfBuilding2>",
             f'<Items activeItemSet="1"><Item id="1">{item}</Item><Item id="2">{item}</Item>'
@@ -477,6 +514,74 @@ class NativeTests(unittest.TestCase):
                 self.assertFalse(result["bestSingles"])
                 self.assertEqual(temp.live()["equipment"], base["equipment"])
                 self.assertEqual(temp.live()["hero"]["revision"], base["hero"]["revision"])
+            finally:
+                (temp.bridge / "stop").touch()
+                self.assertEqual(task.result(), b"true")
+
+    def test_item_search_without_equipment_slot(self):
+        temp = self.temp
+        temp.main.parent.mkdir()
+        temp.main.write_bytes(self.real.main.read_bytes())
+        self.assertEqual(temp.install(trade=True), "installed-trade")
+
+        def start(run_id, base, stats):
+            query = {
+                "status": {"option": "securable"},
+                "type": base,
+                "stats": [{"type": "and", "filters": stats}],
+                "filters": {"trade_filters": {"filters": {"price": {"option": "divine", "max": 3}}}},
+            }
+            return {
+                "mode": "trade_items_start",
+                "id": run_id,
+                "league": "Test League",
+                "limit": 3,
+                "currency": "divine",
+                "pages": 1,
+                "jobs": [{"body": json.dumps({"query": query, "sort": {"price": "asc"}})}],
+            }
+
+        def complete(command):
+            temp.live(command)
+            deadline = time.monotonic() + 5
+            while True:
+                result = temp.live({"mode": "trade_items_results", "id": command["id"]})
+                if result["state"] != "pending" or time.monotonic() > deadline:
+                    break
+            self.assertEqual(result["state"], "complete", result)
+            self.assertNotIn("DO_NOT_INCLUDE", str(result))
+            return result
+
+        with ThreadPoolExecutor(1) as pool:
+            task = pool.submit(frames, self.real, temp, "items")
+            try:
+                status = temp.live({"mode": "trade_items_status"}, timeout=12)
+                self.assertEqual(status["trade"], "ready")
+                self.assertEqual(status["league"], "Test League")
+                uses = {"id": "pseudo.pseudo_number_of_uses_remaining", "value": {"min": 10}}
+                tablet = start("a" * 24, "Breach Tablet", [uses])
+                with self.assertRaises(ValueError):
+                    temp.live(dict(tablet, id="f" * 24, limit=2))
+                result = complete(tablet)
+                # The mock accepts exactly one search per item type.
+                self.assertEqual(temp.live(tablet), result)
+                (row,) = result["results"][0]["rows"]
+                self.assertEqual(
+                    set(row), {"key", "price", "currency", "raw", "base", "name", "rarity", "ilvl"}
+                )
+                self.assertTrue(row["key"])
+                self.assertEqual(row["base"], "Breach Tablet")
+                self.assertEqual((row["price"], row["currency"]), (2, "divine"))
+                self.assertIn("Breach Tablet", row["raw"])
+                self.assertIn("10 uses remaining", row["raw"])
+                self.assertIn("45% increased Quantity of Hiveblood found in Map", row["raw"])
+                temp.live({"mode": "trade_items_collect", "id": tablet["id"]})
+
+                logbook = start("b" * 24, "Expedition Logbook", [])
+                (row,) = complete(logbook)["results"][0]["rows"]
+                self.assertIn("Expedition Logbook", row["raw"])
+                temp.live({"mode": "trade_items_collect", "id": logbook["id"]})
+                self.assertEqual(temp.live({"mode": "trade_items_status"})["trade"], "ready")
             finally:
                 (temp.bridge / "stop").touch()
                 self.assertEqual(task.result(), b"true")

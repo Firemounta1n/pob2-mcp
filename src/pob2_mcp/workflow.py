@@ -39,7 +39,7 @@ STEPS = {
     "supports": "pob_optimize_links on replaceable supports",
     "jewels": "pob_optimize_jewels for owned placements first",
     "socket_paths": "pob_optimize_socket_paths at equal net points",
-    "equipment": "pob_plan_upgrades for weapons and other slots, runes and anoints",
+    "equipment": "pob_analyze_gear for every slot, free layouts, affixes, directions and coverage",
     "market": "Check permission, readiness and source before any trade. Otherwise mark blocked.",
     "budget": "pob_optimize_budget with free and paid options, fees and savings",
     "second_pass": "Recheck sets, tree, supports, jewels and timing with after_equipping",

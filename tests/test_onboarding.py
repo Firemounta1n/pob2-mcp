@@ -62,6 +62,17 @@ class FirstConnectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("pob_trade_search", onboarding["availableTools"])
         self.assertTrue(any("--trade" in step for step in onboarding["nextSteps"]))
 
+    async def test_item_trade_without_open_character(self):
+        server = create(self.runtime, live=True, trade=True)
+        with patch.object(
+            self.runtime, "live", side_effect=[ValueError("no_build"), {"trade": "ready"}]
+        ):
+            _, status = await server.call_tool("pob_status", {})
+        caps = status["onboarding"]["capabilities"]
+        self.assertTrue(caps["tradeItems"])
+        self.assertFalse(caps["trade"])
+        self.assertFalse(caps["liveSnapshot"])
+
     async def test_trade_receipt_guidance_does_not_submit_or_collect(self):
         server = create(self.runtime, live=True, trade=True)
         for state in ("busy", "review_previous_run", "login_required"):

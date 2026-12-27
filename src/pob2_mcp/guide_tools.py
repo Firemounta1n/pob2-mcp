@@ -35,6 +35,14 @@ _MARKET = {
 # Topic, sample arguments and what to do with the result. The public purpose and
 # effects come from the actual registered tool, so disabled tools cannot be invoked here.
 _TEMPLATES = {
+    "analyze_gear": (
+        "equipment",
+        {"goals": _GOALS, "budget": 25, "rules": {}, "currency": "div", "summary_only": True},
+        (
+            "Start with inventory and bestFree. Check effects, search directions and every omitted slot. "
+            "Plans do not send searches. Price completed runs with pob_optimize_budget."
+        ),
+    ),
     "status": (
         "onboarding",
         {},
@@ -267,6 +275,32 @@ _TEMPLATES = {
         "trade",
         {"query": "maximum life", "category": "accessory.ring", "prefix": "explicit", "limit": 3},
         "Inspect numericFilter, category evidence and ambiguity. Local IDs do not establish availability.",
+    ),
+    "trade_items": (
+        "trade",
+        {
+            "league": "Conquerors of Wraeclast",
+            "filters": {
+                "base": "Breach Tablet",
+                "uses_remaining": 10,
+                "stats": {"explicit.stat_2065500219": {"min": 10}},
+            },
+            "currency": "div",
+            "budget": 2,
+            "pages": 2,
+            "link_locale": {"language": "ru", "bases": {"Breach Tablet": "Плитка Разлома"}},
+        },
+        "Verify submitted=false, league, query, price per listing and tradeUrl. Keep plan_id. No build or context is needed.",
+    ),
+    "trade_items_search": (
+        "trade",
+        {"plan_id": _DIGEST, "wait_seconds": 20},
+        "Submit once only with explicit permission. Check state and keep run_id for pob_trade_items_review.",
+    ),
+    "trade_items_review": (
+        "trade",
+        {"run_id": _RUN, "top": 10, "sort_by": "price_per_use", "wait_seconds": 0},
+        "Check state, offers[].price, raw, usesRemaining and pricePerUse. Null means unknown. Links reopen filters and may match several listings.",
     ),
     "trade_filters": (
         "trade",
