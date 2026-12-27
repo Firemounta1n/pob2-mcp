@@ -11,6 +11,7 @@ from pydantic import Field
 
 from .analysis import Metrics
 from .checks import Rules, violations
+from .equipment import AfterEquipping, stage_equipment
 from .models import Index, Operation
 from .optimization import SOURCE_FIELDS, Goal, is_number, pin_snapshot, preserve_caps
 from .purchases import GUARDS
@@ -145,6 +146,7 @@ def optimize_weapon_tree(
     *,
     character=False,
     live_export=False,
+    after_equipping=None,
     points=0,
     bonus_points=0,
     distance=3,
@@ -159,6 +161,7 @@ def optimize_weapon_tree(
 ):
     _identity(goals)
     snapshot, info = pin_snapshot(runtime, goals[0].build, character, live_export)
+    info.update(stage_equipment(snapshot, [g.build for g in goals], after_equipping))
     deadline = time.monotonic() + 85
     protected = set(protect or [])
     warnings = [
@@ -420,6 +423,7 @@ def register_weapon_tree(server, runtime, read, *, character, live_export):
         candidates: Annotated[int, Field(ge=1, le=12)] = 8,
         limit: Annotated[int, Field(ge=1, le=12)] = 3,
         plans: Annotated[list[Plan], Field(min_length=1, max_length=12)] | None = None,
+        after_equipping: AfterEquipping | None = None,
     ) -> dict[str, Any]:
         """Jointly optimize shared and specialized passives. No edits. One goal per unlocked
         build.weapon_set in order I, II, III, with identical source identity. Higher is better.
@@ -434,6 +438,7 @@ def register_weapon_tree(server, runtime, read, *, character, live_export):
             goals,
             character=character,
             live_export=live_export,
+            after_equipping=after_equipping,
             points=points,
             bonus_points=bonus_points,
             distance=distance,

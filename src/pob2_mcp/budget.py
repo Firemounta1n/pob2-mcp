@@ -463,6 +463,7 @@ def replay(
             kinds = sorted(set.union(*(o.kinds for o in combo)))
             row = {
                 "keys": keys,
+                "_replay": changes,
                 "costs": {p.key: float(p.cost) for p in combo},
                 "cost": float(total),
                 "left": float(price(report["budget"]) - total),
@@ -555,6 +556,35 @@ def summarize(out, levels, budget, threshold):
         out.update(decision="replay_only", simulatedDecision=decision)
     else:
         out["decision"] = decision
+    # Keep a single replay, not a copy of every listing in every combination.
+    # The affordable winner may still be below the spending threshold.
+    replay_changes = None
+    for row in rows:
+        changes = row.pop("_replay", None)
+        if best and row["keys"] == best["keys"]:
+            replay_changes = changes
+    for row in out["manualReview"]:
+        row.pop("_replay", None)
+    free_score = free["scorePercent"] if free else 0
+    out["decisionBasis"] = {
+        "bestScorePercent": score,
+        "freeScorePercent": free_score,
+        "extraScorePoints": score - free_score,
+        "requiredScorePoints": threshold,
+        "pendingCost": best["cost"] if out["decision"] == "review_upgrade" else 0,
+        "note": (
+            "current.best is a candidate. Only review_upgrade warrants a paid review. "
+            "Compare the score difference against free, confirm availability and replay all goals."
+        ),
+    }
+    if replay_changes:
+        out["current"]["replay"] = {
+            "keys": best["keys"],
+            "changes": replay_changes,
+            "after_equipping": [
+                c for c in replay_changes if c["op"] == "equip" and not c["slot"].startswith("Jewel ")
+            ],
+        }
 
 
 def optimize_budget(
@@ -757,6 +787,9 @@ def register_budget(server, runtime, read, *, character, live_export):
         without name. Only a support replacement takes a name. Verify the effect in the same group.
         Use one build revision and currency. Supply cached run_ids and/or complete priced options.
         Include tiers above budget to look ahead. Supply confirmed common points for socket routes.
+        Read decision first. current.best can lose to free by the step_percent test (default 5
+        score points). Use current.replay.changes on the original. For a gear finalist pass
+        nonempty current.replay.after_equipping to links, tree, jewel and rotation reports.
         Only full native package replays count. Check coverage, manualReview and recheck before buying.
         This report makes no external request. Stale runs are only available for historical replay.
         """

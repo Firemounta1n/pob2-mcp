@@ -13,6 +13,7 @@ from pydantic import Field, model_validator
 
 from .character import match_live_character
 from .checks import EXTRA_STATS, Rules, violations
+from .equipment import AfterEquipping, stage_equipment
 from .market import METRICS, Market
 from .models import Index, Name, Operation
 from .optimization import SOURCE_FIELDS, is_number, pin_snapshot, preserve_caps
@@ -380,6 +381,7 @@ def optimize(
     character,
     live_export,
     review_unparsed_originals=False,
+    after_equipping=None,
 ):
     first = goals[0].build
     if any(
@@ -423,6 +425,7 @@ def optimize(
         report,
     )
     snapshot, info = pin_snapshot(runtime, first, character, live_export)
+    info.update(stage_equipment(snapshot, [g.build for g in goals], after_equipping))
     report.update(info)
     deadline = time.monotonic() + 150
     coverage = report["coverage"]
@@ -627,6 +630,7 @@ def optimize(
                         "scorePercent": score,
                         "goals": impacts,
                         "assignment": assignment,
+                        "changes": changes[i - 1],
                     }
                 )
         report["rows"].sort(key=lambda row: (-row["scorePercent"], row["cost"]))
@@ -679,6 +683,7 @@ def register_jewels(server, runtime, read, *, character, live_export):
         allow_stale: bool = False,
         link_locale: TradeLocale | None = None,
         review_unparsed_originals: bool = False,
+        after_equipping: AfterEquipping | None = None,
     ) -> dict[str, Any]:
         """Jointly reassign equipped passive jewels, unused inventory and/or priced candidates.
         Use one pinned build, up to three goals and one currency. No candidates means free moves.
@@ -705,4 +710,5 @@ def register_jewels(server, runtime, read, *, character, live_export):
             character,
             live_export,
             review_unparsed_originals,
+            after_equipping=after_equipping,
         )

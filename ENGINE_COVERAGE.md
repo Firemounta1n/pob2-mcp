@@ -1,4 +1,8 @@
-# PoB2 engine coverage in MCP 0.14.0
+# PoB2 engine coverage in MCP 0.15.0
+
+[Upgrade workflow](skills/pob2-gear/references/optimize.md) · [Second pass](skills/pob2-gear/references/second-pass.md) · [Player answer](skills/pob2-gear/references/player-answer.md)
+
+A detached gear baseline can be supplied to the tree, weapon-set, support, jewel, socket, rune, anoint, Full DPS and rotation reports listed in the second pass. These gains are conditional on that equipment. A joint replay on the original is still required. Search depth, unsupported mechanics, unverified play conditions and availability limit every conclusion.
 
 This inventory describes the analysis surface of the installed Windows PoB2 0.28.1. Upstream links point at the development branch for navigation. Check the installed files when function signatures differ. Calculation reports run in an isolated Lua worker with a copied build. They do not require a replacement GUI bridge.
 

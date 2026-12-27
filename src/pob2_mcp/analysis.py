@@ -10,6 +10,7 @@ from pydantic import Field, StrictBool, StrictInt, model_validator
 
 from .character import inspect_character
 from .checks import Rules, violations
+from .equipment import AfterEquipping, stage_equipment
 from .files import build_path, sha, verify
 from .models import Change, Digest, Index, Name, Operation
 from .profiles import Overrides, Profile, ProfileSource
@@ -144,6 +145,7 @@ def evaluate_report(
     target=None,
     bundles=None,
     rules=None,
+    after_equipping=None,
     **options,
 ):
     params = build.model_dump(exclude={"source", "name", "token", "sha256"}, exclude_none=True)
@@ -158,6 +160,7 @@ def evaluate_report(
         if target.group:
             params["targetGroup"] = target.group
     args = {"analysis": params}
+    staging = stage_equipment(args, [build], after_equipping)
     if bundles:
         args["bundles"] = [
             [change.model_dump(exclude_none=True) for change in changes] for changes in bundles
@@ -179,6 +182,20 @@ def evaluate_report(
         result["source"] = build.source
         if build.sha256:
             result["sha256"] = build.sha256
+    result.update(staging)
+    if mode_name == "links":
+        if not result.get("checked"):
+            result["searchStatus"] = "no_comparison"
+            result.setdefault("warnings", []).append(
+                "No completed comparison. Check sockets, exclusions and max_trials. "
+                "Retry with a larger limit or explicit candidates before ruling out improvements."
+            )
+        elif result.get("truncated"):
+            result["searchStatus"] = "partial"
+        elif result.get("exhaustive"):
+            result["searchStatus"] = "explicit_pool_complete"
+        else:
+            result["searchStatus"] = "shortlist_only"
     if target:
         result["targetSource"] = target_info
     if build.assume_weapons_from or build.group_sets:
@@ -268,6 +285,7 @@ def register_analysis(server, runtime, read, *, character, live_export, planner=
         sort: Order = "gain",
         limit: Limit = 12,
         offset: Offset = 0,
+        after_equipping: AfterEquipping | None = None,
     ) -> dict[str, Any]:
         """Rank support gems in the selected main group. First metric orders the results.
         Set socket to the one-based gem index to replace (2 is first support).
@@ -276,6 +294,7 @@ def register_analysis(server, runtime, read, *, character, live_export, planner=
         return await report(
             build,
             "supports",
+            after_equipping=after_equipping,
             metrics=metrics,
             socket=socket,
             query=query,
@@ -297,6 +316,7 @@ def register_analysis(server, runtime, read, *, character, live_export, planner=
         maximum: Bounds | None = None,
         max_trials: Annotated[int, Field(ge=1, le=3000)] = 1500,
         limit: Annotated[int, Field(ge=1, le=16)] = 5,
+        after_equipping: AfterEquipping | None = None,
     ) -> dict[str, Any]:
         """Optimize an entire support group with PoB. Rank by first metric, higher is better.
         Default screens the catalogue, then tests combinations of shortlisted gems. Supply exact
@@ -316,6 +336,7 @@ def register_analysis(server, runtime, read, *, character, live_export, planner=
         return await report(
             build,
             "links",
+            after_equipping=after_equipping,
             metrics=metrics,
             candidates=candidates,
             sockets=sockets,
@@ -339,6 +360,7 @@ def register_analysis(server, runtime, read, *, character, live_export, planner=
         kind: Literal["runes", "Rune", "SoulCore", "all"] = "runes",
         limit: Limit = 12,
         offset: Offset = 0,
+        after_equipping: AfterEquipping | None = None,
     ) -> dict[str, Any]:
         """Rank rune and soul core replacements at a one-based socket in an equipped item.
         Use the exact English PoB slot name. Results model the item, never spend or socket anything.
@@ -346,6 +368,7 @@ def register_analysis(server, runtime, read, *, character, live_export, planner=
         return await report(
             build,
             "runes",
+            after_equipping=after_equipping,
             slot=slot,
             socket=socket,
             metrics=metrics,
@@ -360,6 +383,7 @@ def register_analysis(server, runtime, read, *, character, live_export, planner=
     async def pob_full_dps(
         build: ReportBuild,
         groups: FullDPSGroups | None = None,
+        after_equipping: AfterEquipping | None = None,
     ) -> dict[str, Any]:
         """Read PoB Full DPS contributions and resource warnings. Uses the build's checked groups.
         Set build.full_dps_groups to reuse this selection in other reports, or groups here only.
@@ -367,7 +391,7 @@ def register_analysis(server, runtime, read, *, character, live_export, planner=
         """
         if groups and len(set(groups)) != len(groups):
             raise ValueError("Select each group only once.")
-        return await report(build, "full_dps", groups=groups)
+        return await report(build, "full_dps", after_equipping=after_equipping, groups=groups)
 
     @server.tool(annotations=read)
     async def pob_uniques(
@@ -406,6 +430,7 @@ def register_analysis(server, runtime, read, *, character, live_export, planner=
         notable_only: bool = False,
         limit: Limit = 15,
         offset: Offset = 0,
+        after_equipping: AfterEquipping | None = None,
     ) -> dict[str, Any]:
         """Rank passive paths or refunds by first metric, including multiple stat deltas.
         Positive delta is a gain after the action. Compare the node alone to its whole path.
@@ -415,6 +440,7 @@ def register_analysis(server, runtime, read, *, character, live_export, planner=
         return await report(
             build,
             "power",
+            after_equipping=after_equipping,
             metrics=metrics,
             mode=mode,
             distance=distance,
@@ -467,11 +493,13 @@ def register_analysis(server, runtime, read, *, character, live_export, planner=
         return await report(build, "breakdown", key=key, actor=actor, limit=limit, offset=offset)
 
     @server.tool(annotations=read)
-    async def pob_weapon_sets(build: ReportBuild) -> dict[str, Any]:
+    async def pob_weapon_sets(
+        build: ReportBuild, after_equipping: AfterEquipping | None = None
+    ) -> dict[str, Any]:
         """Audit enabled skill groups, their set assignments and PoB weapon validity on a detached copy.
         Unknown means PoB could not verify the pairing. This does not inspect in-game keybinds.
         """
-        return await report(build, "weapons")
+        return await report(build, "weapons", after_equipping=after_equipping)
 
     @server.tool(annotations=read)
     async def pob_anoints(
@@ -481,12 +509,20 @@ def register_analysis(server, runtime, read, *, character, live_export, planner=
         sort: Order = "gain",
         limit: Limit = 15,
         offset: Offset = 0,
+        after_equipping: AfterEquipping | None = None,
     ) -> dict[str, Any]:
         """Rank amulet anoint replacements in PoB against the equipped amulet. Search by name or node ID.
         Review the recipe and limitations. No market prices or actual crafting.
         """
         return await report(
-            build, "anoints", metric=metric, query=query, sort=sort, limit=limit, offset=offset
+            build,
+            "anoints",
+            after_equipping=after_equipping,
+            metric=metric,
+            query=query,
+            sort=sort,
+            limit=limit,
+            offset=offset,
         )
 
     @server.tool(annotations=read)

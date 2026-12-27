@@ -62,8 +62,33 @@ local function evaluateSupports(b, q)
     end
     local primary, baseline, full = q.metrics[1], {}, false
     local base = c.mainOutput
+    -- Never substitute a similar stat. Offer only numeric keys actually present
+    -- for this skill and setup, with the longest matching prefixes first.
+    local function missingMetric(key)
+        local names, score = {}, {}
+        local target = key:lower()
+        for name, value in pairs(base) do
+            if finite(value) and type(name) == "string" and #name <= 64
+                and name:match("^[A-Za-z][A-Za-z0-9_]*$") then
+                local lower, n = name:lower(), 0
+                while n < #target and lower:byte(n+1) == target:byte(n+1) do n = n+1 end
+                if n >= 3 or lower == target then
+                    names[#names+1], score[name] = name, n
+                end
+            end
+        end
+        table.sort(names, function(a,z)
+            if score[a] == score[z] then return a < z end
+            return score[a] > score[z]
+        end)
+        local msg = "unknown_metric:"..key
+        if #names > 0 then
+            msg = msg.." Available keys include "..table.concat(names,", ",1,math.min(6,#names)).."."
+        end
+        return {error=msg.." Check pob_context.missing before ranking."}
+    end
     for _, key in ipairs(q.metrics) do
-        if not finite(base[key]) then return {error="unknown_metric:"..key} end
+        if not finite(base[key]) then return missingMetric(key) end
         baseline[key] = base[key]
         if key == "FullDPS" or key == "FullDotDPS" then full = true end
     end

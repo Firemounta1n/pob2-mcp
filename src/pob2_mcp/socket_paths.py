@@ -13,6 +13,7 @@ from pydantic import Field
 
 from .character import match_live_character
 from .checks import EXTRA_STATS, Rules
+from .equipment import AfterEquipping, stage_equipment
 from .jewels import (
     MAX_CANDIDATES,
     MAX_PROBES,
@@ -208,6 +209,7 @@ def optimize_socket_paths(
     *,
     character=False,
     live_export=False,
+    after_equipping=None,
     points=0,
     max_refund=0,
     protect=None,
@@ -274,6 +276,7 @@ def optimize_socket_paths(
         report,
     )
     snapshot, info = pin_snapshot(runtime, first, character, live_export)
+    info.update(stage_equipment(snapshot, [g.build for g in goals], after_equipping))
     report.update(info)
     deadline = time.monotonic() + 150
     coverage = report["coverage"]
@@ -573,6 +576,7 @@ def register_socket_paths(server, runtime, read, *, character, live_export):
         link_locale: TradeLocale | None = None,
         limit: Annotated[int, Field(ge=1, le=16)] = 5,
         final_limit: Annotated[int, Field(ge=2, le=16)] = 8,
+        after_equipping: AfterEquipping | None = None,
     ) -> dict[str, Any]:
         """Compare a new common passive socket plus an unused or priced jewel against ordinary branches.
         Provide confirmed free common points or allow whole refunds. Use protect for indispensable nodes.
@@ -585,6 +589,7 @@ def register_socket_paths(server, runtime, read, *, character, live_export):
             goals,
             character=character,
             live_export=live_export,
+            after_equipping=after_equipping,
             points=points,
             max_refund=max_refund,
             protect=protect,

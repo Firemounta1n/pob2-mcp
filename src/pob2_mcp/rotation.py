@@ -10,6 +10,7 @@ from pydantic import Field
 
 from .checks import violations
 from .encounter import check_target
+from .equipment import AfterEquipping, stage_equipment
 from .optimization import SOURCE_FIELDS, pin_snapshot, preserve_caps
 from .rotation_events import validate_events
 from .rotation_inputs import Ability, Alternative, Key, Pause, Pool, Script, Seconds, Trigger, Use
@@ -306,12 +307,14 @@ def rotation(
     timeline_limit=40,
     character=False,
     live_export=False,
+    after_equipping=None,
 ):
     alternatives = alternatives or []
     triggers = triggers or {}
     first = validate_scripts(actions, rotations, seconds, checkpoints, triggers, trials, alternatives)
     setups, indices = _setups(actions)
     snapshot, info = pin_snapshot(runtime, first, character, live_export)
+    info.update(stage_equipment(snapshot, [a.build for a in actions.values()], after_equipping))
     batches = _native(runtime, snapshot, setups, alternatives)
     info.update(
         seconds=seconds,
@@ -404,6 +407,7 @@ def register_rotation(server, runtime, read, *, character, live_export):
         triggers: Annotated[dict[Key, Trigger], Field(max_length=12)] | None = None,
         seed: Annotated[int, Field(ge=0, le=2147483647)] = 0,
         trials: Annotated[int, Field(ge=1, le=128)] = 1,
+        after_equipping: AfterEquipping | None = None,
     ) -> dict[str, Any]:
         """Simulate one target over a fixed window on one frozen build. No edits.
         Each script has an opening and optional repeating loop of action keys, wait steps
@@ -431,4 +435,5 @@ def register_rotation(server, runtime, read, *, character, live_export):
             timeline_limit=timeline_limit,
             character=character,
             live_export=live_export,
+            after_equipping=after_equipping,
         )

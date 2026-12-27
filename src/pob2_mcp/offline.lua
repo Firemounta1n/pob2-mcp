@@ -90,6 +90,60 @@ local function anchorAnalysisGroups(b,q,primary,changes)
     end
 end
 
+-- Rebuild the proposed gear on every trial, including row zero. A detached
+-- search can only report changes against the original group indices. Reject
+-- collateral losses and renumbering instead of guessing by display name.
+local function stageEquipment(b,items)
+    if not b.abortSave then return nil,"detached_equipment_required" end
+    local old,expected,groups,keep,seen={},{},{},{},{}
+    for key,slot in pairs(b.itemsTab.slots) do
+        if (slot.selItemId or 0)>0 then old[key]=slot.selItemId end
+    end
+    for i,g in ipairs(b.skillsTab.socketGroupList) do
+        groups[i]={obj=g,source=g.source,slot=g.slot}
+    end
+    for _,c in ipairs(items) do
+        local slot=b.itemsTab.slots[c.slot]
+        if c.op~="equip" or not slot or slot.nodeId or seen[c.slot] then
+            return nil,"invalid_equipment_slot"
+        end
+        if c.id and c.id~=0 and not b.itemsTab.items[c.id] then return nil,"bad_item" end
+        seen[c.slot]=true
+        if c.id~=0 then keep[#keep+1]=c end
+    end
+    local ok,err=pcall(offlineApply,b,{mode="edit",changes=items})
+    if not ok then return nil,type(err)=="table" and err.code or "invalid_equipment" end
+    for _,c in ipairs(items) do
+        local slot=b.itemsTab.slots[c.slot]
+        local id=slot and (slot.selItemId or 0)
+        if not id or (c.id and c.id~=id) or (not c.id and id==0) then return nil,"lost_equipment" end
+        expected[c.slot]=id
+    end
+    frame()
+    local function verify(final)
+        for i,ref in pairs(groups) do
+            local g=b.skillsTab.socketGroupList[i]
+            if g~=ref.obj or g.source~=ref.source or g.slot~=ref.slot then
+                return "equipment_changed_group_layout"
+            end
+        end
+        for key,id in pairs(expected) do
+            local slot=b.itemsTab.slots[key]
+            if not slot or id~=(slot.selItemId or 0) then return "lost_equipment" end
+        end
+        for key,id in pairs(old) do
+            local slot=b.itemsTab.slots[key]
+            -- Jewel assignment trials deliberately move passive jewels.
+            if not expected[key] and not (final and slot and slot.nodeId and request.jewels)
+                and (not slot or id~=slot.selItemId) then return "unplanned_item_loss" end
+        end
+        local issues={}
+        verifyTradeItems(b,keep,issues)
+        return issues[1]
+    end
+    return verify, verify()
+end
+
 -- Reconstruct each candidate from the same XML. Never poll a live bridge here.
 local function evaluate(changes)
     app.main:SetMode("BUILD", false, request.name, request.xml)
@@ -152,6 +206,12 @@ local function evaluate(changes)
     end
     local full,fullError=anchorFullDPS(b,request.analysis)
     if fullError then return {error=fullError} end
+    local verifyGear
+    if request.afterEquipment then
+        local err
+        verifyGear,err=stageEquipment(b,request.afterEquipment)
+        if err then return {error=err} end
+    end
     if request.budget then return evaluateBudget(b,request.analysis,changes or {},full) end
     if request.profiles then return evaluateProfiles(b,request.profiles) end
     if request.market then return evaluateMarket(b,request.market) end
@@ -202,6 +262,10 @@ local function evaluate(changes)
             if not analysis then return {error="lost_trade_group"} end
         end
         local result = evaluateAnalysis(b, analysis, validated, full)
+        if verifyGear and not result.error then
+            local err=verifyGear(true)
+            if err then return {error=err} end
+        end
         if request.jewels and not result.error then result=evaluateJewels(b,request.jewels,result,changes) end
         if anchors then result.anchors=anchors end
         if request.tradeFinal and not result.error then result.grantedSkills=tradeGrants(b) end

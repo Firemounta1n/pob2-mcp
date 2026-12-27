@@ -11,6 +11,7 @@ from pydantic import Field
 
 from .analysis import Metric, Metrics, ReportBuild
 from .checks import Rules, violations
+from .equipment import AfterEquipping, stage_equipment
 from .models import Index
 from .optimization import SOURCE_FIELDS, Goal, Weight, is_number, pin_snapshot, preserve_caps
 
@@ -167,6 +168,7 @@ def optimize_tree(
     *,
     character=False,
     live_export=False,
+    after_equipping=None,
     points=0,
     max_refund=2,
     metrics=None,
@@ -181,6 +183,7 @@ def optimize_tree(
     if not points and not max_refund:
         raise ValueError("Allow at least one free point or refund.")
     snapshot, info = pin_snapshot(runtime, goals[0].build, character, live_export)
+    info.update(stage_equipment(snapshot, [g.build for g in goals], after_equipping))
     deadline = time.monotonic() + 85
     protected = set(protect or [])
     distance = min(3, points + max_refund)
@@ -245,6 +248,17 @@ def optimize_tree(
                     metrics=list(dict.fromkeys([goal.metric, "TotalEHP"])),
                 )
                 base = report["baseline"]
+                if budget := report.get("pointBudget"):
+                    if "pointBudget" in info and info["pointBudget"] != budget:
+                        raise ValueError("Passive point budget differs between setups.")
+                    if "pointBudget" not in info:
+                        info["pointBudget"] = budget
+                        info["projected"] = points > budget["free"]
+                        if info["projected"]:
+                            warnings.append(
+                                "Requested points exceed the level estimate. Treat results as projections. "
+                                "Verify points in game and replay across every unlocked weapon set."
+                            )
                 if not is_number(base.get(goal.metric)) or base[goal.metric] <= 0:
                     raise ValueError(
                         "A weighted percentage requires a positive baseline metric for every goal."
@@ -343,6 +357,7 @@ def register_tree_search(server, runtime, read, *, character, live_export):
         protect: Annotated[list[Index], Field(max_length=128)] | None = None,
         candidates: Annotated[int, Field(ge=1, le=12)] = 8,
         limit: Annotated[int, Field(ge=1, le=10)] = 3,
+        after_equipping: AfterEquipping | None = None,
     ) -> dict[str, Any]:
         """Verify common-tree swaps or 1–3 new points on one pinned snapshot. No edits.
         Rank by weighted percentage gains for up to three setups of the same source. Each
@@ -357,6 +372,7 @@ def register_tree_search(server, runtime, read, *, character, live_export):
             goals,
             character=character,
             live_export=live_export,
+            after_equipping=after_equipping,
             points=points,
             max_refund=max_refund,
             rules=rules,
