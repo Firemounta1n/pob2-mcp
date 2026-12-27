@@ -14,6 +14,10 @@ from pydantic import Field, model_validator
 
 from .character import match_live_character
 from .checks import Rules
+from .equipment import AfterEquipping, stage_equipment
+from .gear_coverage import budget_coverage, compare_to_free
+from .gear_packages import RINGS, exclude_unchanged, refine, ring_pool
+from .gear_positions import worn
 from .market import Market
 from .models import Equip, Index, Name, Operation, Skill, Tree
 from .optimization import SOURCE_FIELDS, is_number, pin_snapshot, preserve_caps
@@ -24,6 +28,7 @@ from .trade_optimizer import (
     Listing,
     Run,
     Sockets,
+    detached_goals,
     gaps,
     inherit,
     offer,
@@ -55,7 +60,7 @@ class BudgetOption(Operation):
 
     @model_validator(mode="after")
     def check(self):
-        if not self.key.strip() or self.key.startswith("market:"):
+        if not self.key.strip() or self.key.startswith(("market:", "owned:")):
             raise ValueError("Provide a distinct non-market option key.")
         if len({target(c) for c in self.changes}) != len(self.changes):
             raise ValueError("Repeated destination within one option.")
@@ -197,15 +202,29 @@ def market_trials(
     diagnostics,
     rejected,
     deadline,
+    texts=None,
+    locked=False,
+    max_ehp_loss_percent=None,
 ):
     bases = []
 
     def evaluate(groups):
         return screen(
-            runtime, snapshot, goals, groups, rules, tradeoffs, deadline, bases, rejected, diagnostics
+            runtime,
+            snapshot,
+            goals,
+            groups,
+            rules,
+            tradeoffs,
+            deadline,
+            bases,
+            rejected,
+            diagnostics,
+            max_ehp_loss_percent=max_ehp_loss_percent,
         )
 
-    singles = evaluate([[i] for i in items])
+    expanded = ring_pool(items, texts or {}, locked)
+    singles = evaluate([[i] for i in expanded])
     pool = []
     for row in singles:
         item = row["group"][0]
@@ -214,10 +233,27 @@ def market_trials(
     gap = [v for _, base in bases for v in gaps(base, base, rules or preserve_caps(base))]
     combos, coverage = shortlist(pool, limit, max_picks, package_limit, baseline_deficits=gap)
     rows = singles + evaluate([[pool[i] for i in indices] for indices in combos])
+    # A ring that is invalid with one retained original may win with the other one.
+    # Evaluate this before the shortlist cutoff. Retained originals are never receipts.
+    swaps = []
+    rings = sorted(RINGS.intersection(texts or {}))
+    if not locked and len(rings) == 2:
+        for item in pool:
+            dest = item["slot"]
+            if dest in rings:
+                other = next(s for s in rings if s != dest)
+                swaps.append([item, {"slot": other, "raw": texts[dest], "total": Decimal(0)}])
+    for swapped in evaluate(swaps):
+        swapped["group"] = swapped["group"][:1]
+        rows.append(swapped)
     # Scores only order the shortlist. Finalists are rebuilt with all changes together.
     rows.sort(key=lambda r: market_priority(r, diagnostics["replacedWarnings"]))
     diagnostics["coverage"].update(
         marketSingles=len(items),
+        marketDestinations=len(expanded),
+        marketRetainedRingTrials=len(swaps),
+        distinctListings=len({x["key"] for x in items}),
+        marketPositionsBySlot=dict(Counter(i["slot"] for i in expanded)),
         marketUsable=len(pool),
         marketPackages=len(combos),
         marketSearch=coverage,
@@ -310,6 +346,34 @@ def schedule(manual, market, levels, budget, max_picks, count):
         take(first(cap))
     for pick in manual:
         take(((pick,), pick.cost))
+    # Distinct hand/ring placements of the same sale must not crowd out mixed
+    # packages such as an active gem, a ring and a prepared helmet.
+    if max_picks >= 3 and supplied:
+        for one in supplied:
+            if len(one[0]) != 1:
+                continue
+            pairs = [
+                (one[0] + pair, one[1] + cost)
+                for pair, cost in market
+                if len(pair) == 2 and cost + one[1] <= maximum and compatible(one[0] + pair)
+            ]
+            if pairs:
+                # Preserve one representative per slot combination before taking
+                # more orders of the same rings or the same high-scoring weapon.
+                families = {}
+                for proposal in pairs:
+                    group = tuple(
+                        sorted(
+                            "ring" if p.listing["slot"] in RINGS else p.listing["slot"]
+                            for p in proposal[0]
+                            if p.listing
+                        )
+                    )
+                    families.setdefault(group, proposal)
+                for proposal in sorted(families.values(), key=lambda p: p[1]):
+                    take(proposal)
+            if len(chosen) >= count:
+                break
     for cap in dict.fromkeys((budget, maximum)):
         for one in supplied:
             if len(chosen) >= count:
@@ -374,9 +438,10 @@ def replay(
         changes = sorted(all_changes, key=lambda c: {"skill": 0, "tree": 1, "equip": 2}[c.op])
         bundles.append([c.model_dump(exclude_none=True) for c in changes])
     checks = []
-    for j, g in enumerate(goals):
+
+    def run(g):
         setup = g.build.model_dump(exclude=SOURCE_FIELDS, exclude_none=True)
-        record = runtime.worker(
+        return setup, runtime.worker(
             dict(
                 snapshot,
                 analysis=dict(setup, modeName="purchases"),
@@ -386,6 +451,9 @@ def replay(
             ),
             timeout=remaining(deadline),
         )
+
+    for j, (setup, record) in enumerate(detached_goals(run, goals)):
+        g = goals[j]
         rows = record.get("rows", [])
         if len(rows) != len(choices) + 1 or rows[0].get("error") or rows[0].get("issues"):
             raise ValueError(
@@ -460,6 +528,8 @@ def replay(
             )
             listings = [p.listing for p in combo if p.listing]
             offers = [offer(o, report["league"], locale.get(o["run_id"])) for o in listings]
+            for record, item in zip(offers, listings, strict=True):
+                record["receiptSlot"] = item.get("receiptSlot", item["slot"])
             kinds = sorted(set.union(*(o.kinds for o in combo)))
             row = {
                 "keys": keys,
@@ -468,6 +538,10 @@ def replay(
                 "cost": float(total),
                 "left": float(price(report["budget"]) - total),
                 "categories": kinds,
+                "equippedSlots": [c["slot"] for c in changes if c["op"] == "equip"],
+                "destinations": {
+                    p.key: [c.slot for c in p.changes if isinstance(c, Equip)] for p in combo
+                },
                 "scorePercent": score,
                 "goals": gains,
                 "allocated": added,
@@ -477,7 +551,14 @@ def replay(
             }
             if listings:
                 row["recheck"] = {
-                    "offers": [{k: x[k] for k in ("key", "slot", "run_id")} for x in listings],
+                    "offers": [
+                        {
+                            "key": x["key"],
+                            "slot": x.get("receiptSlot", x["slot"]),
+                            "run_id": x["run_id"],
+                        }
+                        for x in listings
+                    ],
                     "extra_cost": float(total - sum(price(x["price"]) for x in listings)),
                 }
             if unknown or lost:
@@ -490,13 +571,47 @@ def replay(
         report["rejected"].append({"keys": keys, "goal": j + 1, "reason": reason})
 
 
+def _include_staged(out, staged):
+    """Provide one copyable replay from the original, including purchases already made."""
+    if not staged:
+        return
+    for record in (out.get("freeReplay"), out.get("current", {}).get("replay")):
+        if not record:
+            continue
+        changes = record["changes"]
+        replaced = {c["slot"] for c in changes if c["op"] == "equip"}
+        full = [c for c in changes if c["op"] != "equip"]
+        full.extend(c for c in staged if c["slot"] not in replaced)
+        full.extend(c for c in changes if c["op"] == "equip")
+        record["fromOriginal"] = full
+        record["after_equipping"] = [
+            c for c in full if c["op"] == "equip" and not c["slot"].startswith("Jewel ")
+        ]
+
+
 def summarize(out, levels, budget, threshold):
     rows = out["rows"]
     rows.sort(key=lambda r: (-r["scorePercent"], r["cost"], len(r["keys"])))
+    compare_to_free(out)
     update_frontier(out)
 
     def ref(row):
-        return {k: row[k] for k in ("keys", "categories", "cost", "scorePercent")} if row else None
+        return (
+            {
+                k: row[k]
+                for k in (
+                    "keys",
+                    "categories",
+                    "cost",
+                    "scorePercent",
+                    "gainVsFreePercent",
+                    "destinations",
+                )
+                if k in row
+            }
+            if row
+            else None
+        )
 
     def tier(limit):
         valid = [r for r in rows if r["scorePercent"] > 1e-8 and price(r["cost"]) <= limit]
@@ -505,13 +620,17 @@ def summarize(out, levels, budget, threshold):
             return ref(next((x for x in valid if pred(x)), None))
 
         best = ref(valid[0]) if valid else None
+
+        def count(row):
+            return sum(not key.startswith("owned:") for key in row["keys"]) or 1
+
         return {
             "budget": float(limit),
             "best": best,
             "left": float(limit - price(best["cost"]) if best else limit),
-            "bestEquipment": find(lambda r: len(r["keys"]) == 1 and r["categories"] == ["equipment"]),
-            "bestSingle": find(lambda r: len(r["keys"]) == 1),
-            "bestBundle": find(lambda r: len(r["keys"]) > 1),
+            "bestEquipment": find(lambda r: count(r) == 1 and r["categories"] == ["equipment"]),
+            "bestSingle": find(lambda r: count(r) == 1),
+            "bestBundle": find(lambda r: count(r) > 1),
             "bestMixed": find(lambda r: len(r["categories"]) > 1),
         }
 
@@ -561,7 +680,7 @@ def summarize(out, levels, budget, threshold):
     replay_changes = None
     for row in rows:
         changes = row.pop("_replay", None)
-        if best and row["keys"] == best["keys"]:
+        if best and row["keys"] == best["keys"] and replay_changes is None:
             replay_changes = changes
     for row in out["manualReview"]:
         row.pop("_replay", None)
@@ -613,6 +732,8 @@ def optimize_budget(
     allow_stale=False,
     character=False,
     live_export=False,
+    after_equipping=None,
+    auto_positions=True,
 ):
     first = goals[0].build
     if any(
@@ -656,6 +777,15 @@ def optimize_budget(
             for s in cache["runs"]
         }
     snapshot, out = pin_snapshot(runtime, first, character, live_export)
+    out.update(stage_equipment(snapshot, [g.build for g in goals], after_equipping))
+    texts = worn(snapshot["xml"], after_equipping)
+    gear_requested = any(not x["slot"].startswith("Jewel ") for x in items) or any(
+        isinstance(c, Equip) and not c.slot.startswith("Jewel ")
+        for opt in options or []
+        for c in opt.changes
+    )
+    position_texts = texts if auto_positions and gear_requested else {}
+    locked = bool(RINGS.intersection(set(slot_costs or {}) | set(runes or {})))
     out.update(
         budget=budget,
         currency=currency,
@@ -706,11 +836,13 @@ def optimize_budget(
                 rejected,
                 deadline,
             )
+            candidates = exclude_unchanged(items, texts)
+            out["coverage"]["unchangedListings"] = len(items) - len(candidates)
             ranked, bases = market_trials(
                 runtime,
                 snapshot,
                 goals,
-                items,
+                candidates,
                 limit,
                 max_picks,
                 package_limit,
@@ -719,9 +851,33 @@ def optimize_budget(
                 out,
                 rejected,
                 deadline,
+                position_texts,
+                locked,
+                max_ehp_loss_percent,
             )
         manual = manual_picks(options or [], items)
         choices, truncated = schedule(manual, ranked, levels, price(budget), max_picks, final_limit)
+        if position_texts:
+            choices = refine(
+                runtime,
+                snapshot,
+                goals,
+                position_texts,
+                choices,
+                manual,
+                levels,
+                price(budget),
+                max_picks,
+                package_limit,
+                final_limit,
+                rules,
+                max_ehp_loss_percent,
+                locked,
+                deadline,
+                out,
+            )
+            placements = out["coverage"].get("placements", {})
+            truncated |= placements.get("capped", False) or placements.get("finalistsCapped", False)
         out["coverage"].update(supplied=len(manual), finalists=len(choices), finalistsCapped=truncated)
         out["truncated"] = truncated or not out["coverage"].get("marketSearch", {}).get(
             "exhaustive", True
@@ -746,9 +902,11 @@ def optimize_budget(
                 deadline,
             )
         summarize(out, levels, price(budget), step_percent)
+        _include_staged(out, snapshot.get("afterEquipment"))
     except TimeoutError:
         out.update(decision="incomplete", truncated=True, rows=[], frontier=[], manualReview=[])
         out["warnings"].append("Timeout. No partial ranking.")
+    budget_coverage(out, texts, options, auto_positions)
     if run_ids:
         if market.snapshot()["hero"]["token"] != hero["token"]:
             raise ValueError("Live build changed during budget optimization.")
@@ -781,8 +939,12 @@ def register_budget(server, runtime, read, *, character, live_export):
         runes: Sockets | None = None,
         link_locale: TradeLocale | None = None,
         allow_stale: bool = False,
+        after_equipping: AfterEquipping | None = None,
+        auto_positions: bool = True,
     ) -> dict[str, Any]:
         """Compare free changes, gear, jewels, tree paths, active gems and supports at several budgets.
+        For equipment the default explores owned placements including both ring positions.
+        after_equipping is already owned and is excluded from all costs. Use the same context.
         For active gems, including nested skills, supply the existing position and level or quality
         without name. Only a support replacement takes a name. Verify the effect in the same group.
         Use one build revision and currency. Supply cached run_ids and/or complete priced options.
@@ -817,6 +979,8 @@ def register_budget(server, runtime, read, *, character, live_export):
             runes=runes,
             link_locale=link_locale,
             allow_stale=allow_stale,
+            after_equipping=after_equipping,
+            auto_positions=auto_positions,
             character=character,
             live_export=live_export,
         )

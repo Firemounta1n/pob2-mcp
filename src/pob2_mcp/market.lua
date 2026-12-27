@@ -4,6 +4,7 @@ do
 local json=require("dkjson")
 local batch
 local refresh
+local itemLimiter
 
 -- Export only calculation sections. ItemsTab:Save normally reparses every live
 -- item. Give it a proxy with separate rune display fields instead.
@@ -30,14 +31,18 @@ function market.export(b)
     return {xml=assert(common.xml.ComposeXML(doc))}
 end
 
-function market.status(b)
+local function trader(b)
+    return b and b.itemsTab and b.itemsTab.tradeQuery
+end
+
+function market.status(b,items)
     market.refreshState()
     if refresh and refresh.state=="pending" then return "busy" end
     if batch and batch.state=="pending" then return "busy" end
     if batch and batch.state=="complete" and not batch.collected then return "review_previous_run" end
-    if not b.importTab.lastLeague or b.importTab.lastLeague=="" then return "missing_league" end
+    if not items and (not b.importTab.lastLeague or b.importTab.lastLeague=="") then return "missing_league" end
     if not (main.api and main.api.authToken) then return "login_required" end
-    if b.itemsTab.tradeQuery.gearLinked then return "legacy_link_active" end
+    if trader(b) and trader(b).gearLinked then return "legacy_link_active" end
     return "ready"
 end
 
@@ -98,9 +103,64 @@ function market.lastRun()
 end
 
 local function sameBuild(t)
+    if t.items then return true end
     local b=main.mode=="BUILD" and main.modes.BUILD
     return b and b.itemsTab==t.tab and b.outputRevision==t.revision
         and b.importTab.lastLeague==t.league and not b.buildFlag
+end
+
+-- PoB's equipment parser discards properties such as tablet uses. Keep its
+-- search, fetch URLs, queue and rate limiter. Only decode this queue's item
+-- fields, never listing messages, accounts, stash positions or session data.
+local function listing(entry)
+    local item=entry.item
+    local price=entry.listing and entry.listing.price
+    if not (item and price and item.typeLine and entry.id) then return {} end
+    local lines={}
+    local function add(s)
+        if type(s)=="string" and s~="" then lines[#lines+1]=escapeGGGString(s) end
+    end
+    if item.rarity then add("Rarity: "..item.rarity) end
+    add(item.name)
+    add(item.typeLine)
+    if item.ilvl then add("Item Level: "..item.ilvl) end
+    for _,p in ipairs(item.properties or {}) do
+        local line=p.name or ""
+        for i,v in ipairs(p.values or {}) do
+            local value=tostring(v[1] or "")
+            local count
+            line,count=line:gsub("{"..(i-1).."}",function() return value end)
+            if count==0 then line=line..": "..value end
+        end
+        add(line)
+    end
+    for _,k in ipairs({"enchantMods","runeMods","implicitMods","explicitMods",
+                      "fracturedMods","desecratedMods","craftedMods","pseudoMods"}) do
+        for _,m in ipairs(item[k] or {}) do add(type(m)=="table" and m.description or m) end
+    end
+    if item.corrupted then add("Corrupted") end
+    return {item_string=table.concat(lines,"\n"),id=entry.id,amount=price.amount,currency=price.currency,
+        base=item.baseType or item.typeLine,name=item.name,rarity=item.rarity,ilvl=item.ilvl}
+end
+
+local function itemBlock(self,url,done)
+    table.insert(self.requestQueue.fetch,{url=url,callback=function(body,err)
+        if err then return done(nil,err) end
+        local data=json.decode(body)
+        if not data or type(data.result)~="table" then return done(nil,"invalid_fetch") end
+        local rows={}
+        for _,entry in ipairs(data.result) do
+            local ok,row=pcall(listing,entry)
+            rows[#rows+1]=ok and row or {}
+        end
+        -- FetchResults counts returned rows. Lost listings must not stall a batch.
+        local ids=url:match("/fetch/([^?]+)")
+        if ids then
+            local _,commas=ids:gsub(",","")
+            for i=#rows+1,commas+1 do rows[i]={} end
+        end
+        done(rows)
+    end})
 end
 
 local function fail(t, reason)
@@ -123,15 +183,20 @@ local function submit(t)
             return fail(t,"trader_error")
         end
         local ok=pcall(function()
-            local owner=t.tab.tradeQuery
+            local candidates=items or {}
+            if not t.items then candidates=t.tab.tradeQuery:FilterToSafeItems(candidates,job.slot) end
             local rows={}
-            for _,item in ipairs(owner:FilterToSafeItems(items or {},job.slot)) do
+            for _,item in ipairs(candidates) do
                 local raw=item.item_string
                 local amount=tonumber(item.amount)
                 if type(raw)=="string" and #raw<=32768 and amount and amount>0
                     and amount<=t.limit and item.currency==t.currency then
-                    table.insert(rows,{key=common.sha1(item.id or raw),price=amount,
-                        currency=item.currency,raw=raw:gsub("\nUnique ID:[^\n]*","")})
+                    local row={key=common.sha1(item.id or raw),price=amount,
+                        currency=item.currency,raw=raw:gsub("\nUnique ID:[^\n]*","")}
+                    if t.items then
+                        row.name,row.base,row.rarity,row.ilvl=item.name,item.base,item.rarity,item.ilvl
+                    end
+                    table.insert(rows,row)
                 end
             end
             table.insert(t.results,{slot=job.slot,rows=rows,receivedAt=os.time()})
@@ -146,7 +211,8 @@ function market.tick()
     if not t or t.state~="pending" then return end
     if not sameBuild(t) then return fail(t,"build_changed") end
     if os.time()-t.started>t.timeout then return fail(t,"timeout") end
-    if t.tab.tradeQuery.gearLinked then return fail(t,"legacy_link_active") end
+    local owner=trader(main.mode=="BUILD" and main.modes.BUILD)
+    if owner and owner.gearLinked then return fail(t,"legacy_link_active") end
     if not t.authenticated then return end
     if not main.api.authToken then return fail(t,"login_required") end
     local ok=pcall(function()
@@ -156,28 +222,42 @@ function market.tick()
     if not ok then fail(t,"queue_error") end
 end
 
-function market.results(id)
-    if not batch or batch.id~=id then return {error="unknown_run"} end
+function market.results(id,items)
+    if not batch or batch.id~=id or batch.items~=items then return {error="unknown_run"} end
     return {run_id=id,state=batch.state,reason=batch.reason,results=batch.results}
 end
 
-function market.start(b,q)
-    if batch and batch.id==q.id then return market.results(q.id) end
-    local status=market.status(b)
+function market.start(b,q,items)
+    if batch and batch.id==q.id then return market.results(q.id,items) end
+    local status=market.status(b,items)
     if status~="ready" then return {error=status} end
     assert(type(q.id)=="string" and #q.id==24 and q.id:match("^%x+$"))
-    assert(q.league==b.importTab.lastLeague and not q.league:find("[/%c\\]"))
+    assert(type(q.league)=="string" and #q.league>0 and #q.league<=128 and not q.league:find("[/%c\\?#]"))
+    if items then
+        assert(#q.jobs==1 and q.league~="." and q.league~="..")
+    else
+        assert(q.league==b.importTab.lastLeague)
+    end
     assert(q.limit>0 and q.limit<math.huge and #q.jobs>=1 and #q.jobs<=11)
     assert(q.currency=="divine" or q.currency=="chaos" or q.currency=="exalted")
     local seen={}
     for _,job in ipairs(q.jobs) do
-        assert(not seen[job.slot] and b.itemsTab.slots[job.slot] and #job.body<=32000)
-        seen[job.slot]=true
+        assert(#job.body<=32000)
+        if items then
+            assert(job.slot==nil)
+        else
+            assert(not seen[job.slot] and b.itemsTab.slots[job.slot])
+            seen[job.slot]=true
+        end
         local parsed=assert(json.decode(job.body))
         local query=parsed.query
         local price=query.filters.trade_filters.filters.price
         assert(price.max==q.limit and price.option==q.currency and query.status.option=="securable")
-        if job.custom then
+        if items then
+            assert(parsed.sort.price=="asc" and #query.stats==1 and query.stats[1].type=="and")
+            local count=#query.stats[1].filters
+            assert(count<=30 and (count>0 or query.type or query.name or query.filters.type_filters.filters.category))
+        elseif job.custom then
             assert(parsed.sort.price=="asc" and query.stats[1].type=="and")
             assert(#query.stats[1].filters>0 and #query.stats[1].filters<=30)
         else
@@ -186,12 +266,18 @@ function market.start(b,q)
         end
     end
     -- Share PoB's rate limiter with the manual UI but keep the job queues separate.
-    local queue=new("TradeQueryRequests"):TradeQueryRequests(b.itemsTab.tradeQuery.tradeQueryRequests.rateLimiter)
+    local owner=trader(b)
+    local limiter=owner and owner.tradeQueryRequests.rateLimiter or itemLimiter
+    local queue=new("TradeQueryRequests"):TradeQueryRequests(limiter)
+    if items then
+        itemLimiter=queue.rateLimiter
+        queue.FetchResultBlock=itemBlock
+    end
     local pages=q.pages
     if pages==nil then pages=2 end
     assert(type(pages)=="number" and pages>=1 and pages<=10 and pages==math.floor(pages))
     queue.maxFetchPerSearch=10*pages
-    local t={id=q.id,tab=b.itemsTab,revision=b.outputRevision,league=q.league,limit=q.limit,
+    local t={id=q.id,items=items,tab=b and b.itemsTab,revision=b and b.outputRevision,league=q.league,limit=q.limit,
         timeout=math.max(150,15*#q.jobs*(pages+1)),
         currency=q.currency,queue=queue,jobs=q.jobs,index=1,started=os.time(),state="pending",results={}}
     batch=t
@@ -204,11 +290,11 @@ function market.start(b,q)
         end)
     end)
     if not ok then fail(t,"auth_error") end
-    return market.results(q.id)
+    return market.results(q.id,items)
 end
 
-function market.collect(id)
-    if batch and batch.id==id and batch.state=="complete" then batch.collected=true end
+function market.collect(id,items)
+    if batch and batch.id==id and batch.items==items and batch.state=="complete" then batch.collected=true end
     return {ok=true}
 end
 end

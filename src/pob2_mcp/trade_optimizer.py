@@ -4,6 +4,7 @@ import asyncio
 import math
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
@@ -134,8 +135,27 @@ def gaps(stats, base, rules):
         yield floor - stats.get(key, 0)
 
 
+def detached_goals(run, goals):
+    """Only independent native workers. Live bridge and receipt operations remain serial."""
+    if len(goals) == 1:
+        return [run(goals[0])]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        return list(pool.map(run, goals))
+
+
 def screen(
-    runtime, snapshot, goals, groups, rules, allow_tradeoffs, deadline, baselines, rejected, diagnostics
+    runtime,
+    snapshot,
+    goals,
+    groups,
+    rules,
+    allow_tradeoffs,
+    deadline,
+    baselines,
+    rejected,
+    diagnostics,
+    *,
+    max_ehp_loss_percent=None,
 ):
     """Keep constrained singles for compensating packages. Never add their percentages for ranking."""
     metrics = sorted(
@@ -149,19 +169,23 @@ def screen(
         }
     )
     result = []
-    for start in range(0, len(groups), 100):
-        batch = groups[start : start + 100]
+    for start in range(0, len(groups), 200):
+        batch = groups[start : start + 200]
         swaps = [[{"slot": x["slot"], "raw": x["raw"]} for x in group] for group in batch]
         rows = []
-        for j, goal in enumerate(goals):
+
+        def run(goal, batch_swaps=swaps):
             opts = goal.build.model_dump(exclude=SOURCE_FIELDS, exclude_none=True)
-            trials, report = calculate(
+            return calculate(
                 runtime,
                 snapshot,
-                len(batch),
+                len(batch_swaps),
                 deadline,
-                analysis=dict(opts, modeName="trade_screen", metrics=metrics, swaps=swaps),
+                analysis=dict(opts, modeName="trade_screen", metrics=metrics, swaps=batch_swaps),
             )
+
+        for j, (trials, report) in enumerate(detached_goals(run, goals)):
+            goal = goals[j]
             base = report["base"]
             diagnostics["replacedWarnings"].update(report.get("replacedWarnings") or {})
             if not is_number(base.get(goal.metric)) or base[goal.metric] <= 0:
@@ -199,6 +223,15 @@ def screen(
                 flags = violations(stats, limits, base)
                 if flags:
                     blocked = blocked or "constraint:" + flags[0]
+                if (
+                    max_ehp_loss_percent is not None
+                    and base.get("TotalEHP", 0) > 0
+                    and (
+                        stats.get("TotalEHP", 0) + 1e-8
+                        < base["TotalEHP"] * (1 - max_ehp_loss_percent / 100)
+                    )
+                ):
+                    blocked = blocked or "ehp_floor"
                 if gain < -goal.max_loss_percent - 1e-8:
                     blocked = blocked or "goal_floor"
                 if not allow_tradeoffs and (

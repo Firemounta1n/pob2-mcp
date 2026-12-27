@@ -246,6 +246,7 @@ local function snapshot(b, id)
     if market then
         h.characterRefresh=market.refreshState()
         h.maxTradePages=10
+        h.itemTrade=market.status(b,true)
     end
     return data
 end
@@ -257,6 +258,18 @@ end
 
 local function run(app, b, q, id)
     if not q then return snapshot(b, id) end
+    -- Standalone price queries have no access to the build or the gear queue's results.
+    if market then
+        if q.mode=="trade_items_status" then
+            return {trade=market.status(b,true),league=b and b.importTab and b.importTab.lastLeague or nil}
+        end
+        if q.mode=="trade_items_start" then
+            check(not (app.newMode or app.popups[1]), "busy")
+            return market.start(b,q,true)
+        end
+        if q.mode=="trade_items_results" then return market.results(q.id,true) end
+        if q.mode=="trade_items_collect" then return market.collect(q.id,true) end
+    end
     check(b and b.spec and b.itemsTab, "no_build")
     check(not (app.newMode or app.popups[1] or b.buildFlag or b.actionOnSave), "busy")
     check(session.token and q.token==session.token and session.key==identity(b), "stale")

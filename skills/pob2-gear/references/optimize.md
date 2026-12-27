@@ -17,7 +17,7 @@ Use `pob_guide(tool="pob_optimize_tree")` or another exact tool name for exact e
 | Passives | `pob_power_report`, `pob_optimize_tree` with refunds and protected nodes, then `pob_optimize_weapon_tree` for all unlocked sets | Start with zero extra points unless confirmed. Verify exact routes. Negative pointBudget.free, projected or point_budget requires in-game reconciliation before advice. |
 | Gems | Test active level, quality and both with `pob_test_changes`. Use `pob_support_gems` then `pob_optimize_links` on replaceable supports only. | Protect enablers, nested actives and sustain. If checked=0, expand trials or specify candidates. Preserve the whole winning changes list. |
 | Passive jewels | `pob_optimize_jewels` with owned placements first, then priced candidates. `pob_optimize_socket_paths` for a new socket. | Compare the best branch and socket including travel at equal net points. Check locks, requirements, assignment and manualReview. |
-| Gear | Examine weapons and other bottlenecks. Check `pob_runes`, `pob_anoints` and `pob_uniques` where applicable. Compare singles and pairs via `pob_plan_upgrades`. | Verify actual rolls, sets, lost skills, defences and preparation costs. A hypothetical item is only a target. |
+| Gear | Use [pob_analyze_gear](equipment.md) across all slots. Check owned permutations, controlled affix trials and multiple draft filters. Verify runes, anoints, uniques and alternative positions. | Compare single and joint purchases against the same free placement. Read slot coverage and identify missing searches, unsupported effects and limits. |
 
 ## Decide what to spend
 

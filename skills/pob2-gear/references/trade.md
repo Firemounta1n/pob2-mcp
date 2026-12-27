@@ -1,8 +1,29 @@
-# Price a verified upgrade
+# Price items and equipment upgrades
+
+## Price a tablet or another item without a build
+
+Use this route for listing prices and cost per use. The three item tools require `--live --trade`. When upgrading to 0.16.0, save open work, close PoB2, stop the server, update it and run `pob2-mcp install-live --trade` again. Restart PoB2 and reconnect MCP. Sign in through PoB for market requests.
+
+1. Prepare `pob_trade_items` locally. Confirm the player's league, currency (`div`, `ex` or `c`) and maximum price per listing. No build, slot, context ID or weights are needed. Supply an English base, item name, trade category or numeric stat. The optional `uses_remaining` minimum accepts 1–10 and takes one of the 30 stat filters. Choose 1–10 pages, default 2.
+2. Verify `submitted=false`, `query` and `tradeUrl`. For an extra localized link, supply a verified `link_locale` here. With explicit permission, call `pob_trade_items_search` once with the returned `plan_id`. PoB sends the request through its own queue. Check `state` and keep `run_id`.
+3. Poll or reorder the same receipt with `pob_trade_items_review`. Never repeat a submission on timeout. Both calls take `wait_seconds` from 0 to 45. Search defaults to 20 seconds and review to 0. Review accepts `top` from 1 to 100 (default 10) and `sort_by` of `price` (default) or `price_per_use`.
+4. On completion, compare `received`, `rejected` and `matched`. Cost per use ranks only the fetched offers. Read each offer's `raw` and `price`. When `usesRemaining` and `pricePerUse` are null, report the cost per use as unknown. Do not infer uses from the requested minimum. Keep `tradeUrl` alongside any `localizedTradeUrl`. Both links open filtered results and can match more than one offer. Verify rolls and price before recommending a purchase.
+
+This example budgets two divines per Breach Tablet with ten uses and at least 10% increased monster effectiveness. Replace the sample IDs with the actual receipts. Examples grant no search permission.
+
+```json
+[
+  {"tool":"pob_trade_items","arguments":{"league":"Conquerors of Wraeclast","filters":{"base":"Breach Tablet","uses_remaining":10,"stats":{"explicit.stat_2065500219":{"min":10}}},"currency":"div","budget":2,"pages":2,"link_locale":{"language":"ru","bases":{"Breach Tablet":"Плитка Разлома"}}}},
+  {"tool":"pob_trade_items_search","arguments":{"plan_id":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","wait_seconds":20}},
+  {"tool":"pob_trade_items_review","arguments":{"run_id":"dddddddddddddddddddddddd","sort_by":"price_per_use","top":10,"wait_seconds":0}}
+]
+```
+
+## Price an equipment upgrade
 
 A request to find items to buy within the player's budget covers relevant searches, pages and finalist rechecks through PoB. Use the current budget and currency. Examples and old purchases do not authorize a search. Prepare weights or typed filters locally. Inspect the proposed slots, source, league and price limit. Check that the requested player matches the source. Set rules in the plan so they apply to the initial ranking.
 
-## Prepare without sending
+### Prepare without sending
 
 Readiness is for a **new submission**. With `live.trade=busy` or `review_previous_run`, match `live.tradeRun` to your search and call `pob_trade_review(run_id=…)` even if `capabilities.trade` is false. For rechecks use the original `check_id` instead. Never start another search while waiting. PoB runs its own queue and rate limiter. An unrelated run cannot supply prices for this request.
 
@@ -20,7 +41,7 @@ Use `pair` only for two slots included in that same run, such as both slots of t
 
 Inspect `coverage.slots` and `coverage.pairs` separately. A total of 100 received from two slots could be 50 in each. The requested page count is only a ceiling. A missing slot, no acceptable singles and no compatible pairs are different outcomes.
 
-## Recheck finalists
+### Recheck finalists
 
 - With permission for the search and budget, prepare `pob_trade_recheck` for winners and backups. Verify the latest token. Submit once per authorized batch and poll by `check_id`. Re-evaluate changed prices. An aged result or missing key leaves availability unknown.
 
@@ -32,7 +53,7 @@ Use English PoB base names for searches in every language. Use the returned `off
 
 Keep actual links and localized labels separate. A filtered search can include more than one offer. Compare full rolls, price and the latest observation. Price backup choices separately with narrow, validated filters. Never buy items or message sellers.
 
-## Example
+### Equipment search example
 
 Prepare either a typed filter or a native weight search. These are alternatives. Use the returned context and matching plan for one chosen search. The pair example requires both slots. Submit only after authorization. The recheck example prepares a preview. Use returned offer identities and include all components of the package.
 

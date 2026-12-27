@@ -315,20 +315,40 @@ class Market:
             ),
         }
 
-    def start(self, plan_id, *, expected_context=None):
+    def item_status(self):
+        state = self.runtime.live({"mode": "trade_items_status"})
+        if not state.get("trade"):
+            raise ValueError("Update the trade bridge and restart PoB for standalone item searches.")
+        return state
+
+    def standalone_status(self):
+        state = self.item_status()
+        info = {"itemTrade": state["trade"]}
+        if state["trade"] in ("busy", "review_previous_run"):
+            # A local receipt is a hint, not proof the in-flight task is this search.
+            receipt = self.store / "last.json"
+            if receipt.is_file():
+                last = json.loads(receipt.read_bytes())
+                if last.get("source") == "items":
+                    info["lastItemRun"] = last.get("run_id")
+        return info
+
+    def start(self, plan_id, *, expected_context=None, items=False):
         if not re.fullmatch("[a-f0-9]{64}", plan_id):
             raise ValueError("Invalid plan ID.")
         raw = (self.store / "plans" / (plan_id + ".json")).read_bytes()
         if sha(raw) != plan_id:
             raise ValueError("Plan changed. Generate a new plan.")
         plan = json.loads(raw)
+        if (plan.get("kind") == "items") != items:
+            raise ValueError("Wrong trade workflow for this plan.")
         if expected_context is not None and plan.get("contextId") != expected_context:
             raise ValueError("Plan belongs to another context. Prepare a new bound plan.")
         run = plan_id[:24]
         directory = self.store / "runs" / run
         result = {
             "run_id": run,
-            "source": "character" if plan.get("character_sha256") else "live",
+            "source": "items" if items else "character" if plan.get("character_sha256") else "live",
             "pages": plan.get("pages", LEGACY_PAGES),
             "state": "queued",
             "budget": plan["budget"],
@@ -336,29 +356,31 @@ class Market:
         }
         if directory.exists():
             return dict(result, state="check_run", repeated=True)
-        hero = self.snapshot()["hero"]
-        if (
-            plan["token"] != hero["token"]
-            or plan["league"] != hero["lastLeague"]
-            or time.time_ns() - plan["created"] > 900 * 10**9
-        ):
-            raise ValueError("Plan expired or build changed. Recompute the weights.")
-        if hero["trade"] != "ready":
-            raise ValueError("PoB Trader: " + hero["trade"])
-        if result["pages"] != LEGACY_PAGES and hero.get("maxTradePages", 0) < result["pages"]:
-            raise ValueError("Restart PoB with the updated trade bridge.")
-        if plan.get("character_sha256"):
-            if not self.allow_character:
-                raise ValueError("Character cache access requires --character.")
-            match_live_character(self.runtime, plan["character_sha256"], hero)
+        if time.time_ns() - plan["created"] > 900 * 10**9:
+            raise ValueError("Plan expired. Prepare a new plan.")
+        if items:
+            status = self.item_status()["trade"]
+        else:
+            hero = self.snapshot()["hero"]
+            if plan["token"] != hero["token"] or plan["league"] != hero["lastLeague"]:
+                raise ValueError("Plan expired or build changed. Recompute the weights.")
+            if result["pages"] != LEGACY_PAGES and hero.get("maxTradePages", 0) < result["pages"]:
+                raise ValueError("Restart PoB with the updated trade bridge.")
+            if plan.get("character_sha256"):
+                if not self.allow_character:
+                    raise ValueError("Character cache access requires --character.")
+                match_live_character(self.runtime, plan["character_sha256"], hero)
+            status = hero["trade"]
+        if status != "ready":
+            raise ValueError("PoB Trader: " + status)
         # One durable receipt BEFORE the call. A timeout is never a reason to resubmit.
         directory.mkdir(parents=True, exist_ok=False)
         atomic(directory / "plan.json", raw)
         atomic(self.store / "last.json", encode(result))
         try:
             ack = self.request(
-                plan["token"],
-                "start",
+                plan.get("token"),
+                "items_start" if items else "start",
                 id=run,
                 jobs=plan["jobs"],
                 pages=result["pages"],
@@ -372,7 +394,7 @@ class Market:
             return dict(result, state="rejected", warning=str(exc))
         return dict(result, submitted=True, state=ack["state"], reason=ack.get("reason"))
 
-    def read(self, run, wait=0):
+    def read(self, run, wait=0, *, items=False):
         if not re.fullmatch("[a-f0-9]{24}", run):
             raise ValueError("Invalid run ID.")
         folder = self.store / "runs" / run
@@ -380,21 +402,29 @@ class Market:
         if sha(raw)[:24] != run:
             raise ValueError("Run metadata changed.")
         plan = json.loads(raw)
+        if (plan.get("kind") == "items") != items:
+            raise ValueError("Wrong trade workflow for this run.")
         cache = folder / "results.json"
         deadline = time.monotonic() + wait
         while True:
-            h = self.snapshot()["hero"]
+            h = {} if items else self.snapshot()["hero"]
             if cache.exists():
                 data = json.loads(cache.read_bytes())
             else:
-                data = self.request(h["token"], "results", id=run)
+                data = self.request(h.get("token"), "items_results" if items else "results", id=run)
+            if items and data.get("run_id") != run:
+                raise ValueError("Mismatched item search receipt.")
             if data["state"] == "complete":
                 fresh = not cache.exists()
                 if fresh:
                     atomic(cache, encode(data))
-                if fresh or (h.get("tradeRun") == run and h.get("trade") == "review_previous_run"):
+                if items:
+                    if fresh or not (folder / "collected").is_file():
+                        self.request(None, "items_collect", id=run)
+                        atomic(folder / "collected", b"1")
+                elif fresh or (h.get("tradeRun") == run and h.get("trade") == "review_previous_run"):
                     self.request(h["token"], "collect", id=run)
-                if h["token"] != plan["token"]:
+                if not items and h["token"] != plan["token"]:
                     raise ValueError(
                         "The live build changed. These results belong to the previous revision."
                     )

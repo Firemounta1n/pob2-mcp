@@ -46,7 +46,7 @@ cd pob2-mcp
 uv tool install . --python 3.13
 ```
 
-If you already have a trusted wheel, you can skip the clone and install the local file with `uv tool install "C:\Downloads\pob2_mcp-0.15.0-py3-none-any.whl" --python 3.13`. Use the actual path and filename.
+If you already have a trusted wheel, you can skip the clone and install the local file with `uv tool install "C:\Downloads\pob2_mcp-0.17.0-py3-none-any.whl" --python 3.13`. Use the actual path and filename.
 
 Choose the directory containing the PoB2 executable. For a portable copy the default XML folder is `Builds` beside the executable. If `installed.cfg` exists the default is `Documents\Path of Building (PoE2)\Builds` under your home directory.
 
@@ -112,7 +112,7 @@ Reconnect the MCP client after changing the arguments. Check `pob_status.access`
 | `serve --access all` | Also save a new XML copy of a simulated variant. Existing files are protected. |
 | `serve --live` | Also inspect the currently open build including unsaved edits. Requires the bridge below. |
 | `serve --live --trade --access all` | Edit and save builds in PoB2 with trade search enabled. |
-| `serve --live --trade` | Prepare weights, search through PoB and simulate listings. Build edits stay disabled. |
+| `serve --live --trade` | [Price individual items](#price-items-without-a-build) or search and simulate equipment upgrades through PoB. Build edits stay disabled. |
 | `serve --character` | Inspect and simulate the last character cached by PoB. No account request. |
 | `serve --profiles` | Inspect, suggest and compare combat configurations in an isolated worker. |
 | `serve --planner "C:\Games\BuildPlanner"` | Allow read-only comparisons against local game planner files in one absolute directory. |
@@ -143,6 +143,7 @@ The server reads XML metadata directly and runs the installed Lua engine in a ch
 | `pob_modifier_sources` | [Trace a native modifier](docs/modifiers.md), conditions, limits, passive effects and isolated bonus probes. |
 | `pob_optimize_jewels` | [Rank joint socket assignments](docs/jewels.md) with equipped, inventory, explicit and cached jewels on one snapshot. |
 | `pob_optimize_socket_paths` | [Compare a new socket and jewel to a passive branch](docs/socket_paths.md) at the same point budget. |
+| `pob_analyze_gear` | [Audit all gear](skills/pob2-gear/references/equipment.md), compare free placements and individual modifiers, and draft searches offline. |
 | `pob_optimize_budget` | [Compare purchases and free changes](docs/budget.md) by budget tier, including weapons, armour, gems, supports, passives and runes. |
 | `pob_trade_recheck` | [Check a shortlist](docs/recheck.md) against new native trade results. Prepare locally, explicitly submit once and poll the receipt. |
 | `pob_weapon_sets` | Check assigned weapon sets, equipped weapons and calculated skill eligibility. |
@@ -219,6 +220,18 @@ For `pob_anoints`, the baseline includes the current enchant. The preview replac
 Detached reports accept a `combat` object inside each `build`. This includes the selectors in link search, tree search, priced upgrades and encounters. It is separate from configuration profile assumptions and trade overrides. The worker selects the config, weapon set and skill first, then checks the inputs against PoB. Each variant keeps the same conditions. Removing a support removes its modifiers even when its condition stays true. Neither the saved XML nor the open editor is updated.
 
 Use native boolean combat checks or bounded integer counters, up to 24 inputs. `enemyDistance` uses PoB units (10 per metre). The worker accepts `momentumDamage` for a skill with Momentum even when its checkbox is hidden. Only include conditions established for the chosen setup. Inspect `selection.combat` and avoid manually multiplying the resulting damage.
+
+### Moving to 0.17.0
+
+Reconnect after updating the server and use `pob_guide(topic="equipment")`. This upgrade adds detached calculations and leaves the 0.16.0 live bridge unchanged. Follow the previous bridge migration below if upgrading from an earlier version.
+
+Start with `pob_analyze_gear` on the same `goals` as the budget report. Review the active item set, free placements, affix controls and search directions. These local plans make no trade requests. Use `after_equipping` for items already acquired since the last import. For gear, `pob_optimize_budget` includes owned ring placements by default. Inspect `current.best.gainVsFreePercent` per goal, `coverage.slots` and `truncated` before using any candidate. Locked positions, missing prices and unsupported modifiers require separate checks.
+
+### Moving to 0.16.0
+
+You can now [price items without a build](#price-items-without-a-build), including tablets with a minimum number of uses. The three new tools require `--live --trade`. Existing equipment searches keep their build and context checks.
+
+To upgrade, save any open work, close PoB2 and stop the server. [Update the server and reinstall the Trade bridge](#trade-search-through-pob) with `pob2-mcp install-live --trade` even if you already had Trade enabled. Restart PoB2 and reconnect your MCP client. PoB2 loads the new Lua code at startup.
 
 ### Moving to 0.15.0
 
@@ -540,7 +553,7 @@ git pull --ff-only
 uv tool install . --python 3.13 --force
 ```
 
-With PoB2 closed, run the following for either a fresh installation or an upgrade. The installer recognizes the original module and previous bridges through 0.2.1 with intact backups. If it reports an unknown modification, use a clean portable installation.
+With PoB2 closed, run the following for either a fresh installation or an upgrade. The installer checks the original module or a recognized previous bridge with its intact backup. If it reports an unknown modification, use a clean portable installation.
 
 ```powershell
 pob2-mcp install-live --trade
@@ -560,9 +573,40 @@ Expect `installed-trade`. Update your client's entry and reconnect. Add `--acces
 }
 ```
 
-Open PoB2, sign in through PoB and load a character with an imported league. Close modal dialogs and keep PoB processing frames. Call `pob_status`. Check `tradeEnabled`, `live.trade` and the selected build. A disk status of `installed-trade` alone does not confirm the running process loaded the bridge.
+Start PoB2 and sign in through PoB. Close modal dialogs and keep PoB processing frames. Call `pob_status` and check `tradeEnabled`. For equipment upgrades, load a character with an imported league and check `live.trade` and the selected build. A disk status of `installed-trade` alone does not confirm the running process loaded the bridge.
 
 On a live timeout, check that the correct portable copy is running with its own folder as the working directory. Restore the window if minimized. The bridge keeps processing frames when another window has focus, with a 100 ms background delay. An optional `lastBridgeEvent` records the last state transition and its file timestamp. `started` means the bridge reached a frame, `background_unavailable` means the idle worker failed to start, `active` means the bridge claimed a ticket, and `claim_failed` indicates a file access problem. An old marker can outlive the process.
+
+#### Price items without a build
+
+Use `pob_trade_items` to prepare a local search for one item type in an explicit league. It needs no build, slot, context ID or weights. This example looks for a Breach Tablet with at least 10 uses and at least 10% increased monster effectiveness. The limit is two divines for the whole tablet.
+
+```json
+{
+  "league": "Conquerors of Wraeclast",
+  "filters": {
+    "base": "Breach Tablet",
+    "uses_remaining": 10,
+    "stats": {"explicit.stat_2065500219": {"min": 10}}
+  },
+  "currency": "div",
+  "budget": 2,
+  "pages": 2,
+  "link_locale": {"language": "ru", "bases": {"Breach Tablet": "Плитка Разлома"}}
+}
+```
+
+Give at least one English `base`, item `name`, trade `category` or numeric `stats` filter. You can also constrain `rarity`, `item_level` and `corrupted`. The `uses_remaining` minimum (1–10) counts toward the 30-stat limit. Set a per-listing `budget` in `div`, `ex` or `c`. The default is two pages of up to ten results each. Choose 1–10 pages.
+
+1. Inspect `submitted=false`, `query`, `tradeUrl` and the league. Keep the returned `plan_id`. Preparing this plan sends no market request.
+2. Only with explicit search permission, pass that `plan_id` once to `pob_trade_items_search` within 15 minutes. PoB sends the search through its signed-in queue. Keep `run_id` and check `state`. The default wait is 20 seconds.
+3. Use `pob_trade_items_review` with the same `run_id` to poll or sort the results. Both calls accept `wait_seconds` from 0 to 45. Review defaults to zero. Never resubmit after a timeout.
+
+On completion, compare `received`, `rejected` and `matched`. Review returns up to `top` offers (1–100, default 10). Set `sort_by` to `price` (default) or `price_per_use`. Sorting by cost per use only ranks the fetched listings. Compare each offer's `raw` text and `price` with `usesRemaining` and `pricePerUse`. Unknown uses leave both fields null and sort last by cost per use. A two-divine tablet with ten uses costs 0.2 div per use.
+
+The top-level `tradeUrl` reopens the original filters. Each offer's link narrows the price and, where available, the item level and uses. Keep any [localized link](#trade-links-across-languages) alongside the English one. Check current prices and rolls because those links can match several listings.
+
+#### Search for equipment upgrades
 
 1. **Prepare locally.** Read the live equipment and stats with `pob_snapshot`. Resolve `pob_context`, then pass its `build`, `rules` and `contextId` as `build`, `rules` and `context_id`. Restore the same live token in the returned build. Call `pob_trade_weights` with exact equipped slot names, one to eight positive stat weights, a budget and currency (`div`, `ex` or `c`). Optionally pass `minimums` mapping trade stat IDs to positive values. Replace the illustrative identifiers and build below with the resolved values.
 
@@ -631,7 +675,7 @@ After `pob_trade_review` completes, call `pob_optimize_trade` with one to six ca
 
 Use the English `tradeUrl` as supplied, regardless of the player's language. For alternatives use `queries[key].tradeUrl` in a plan or `searchUrls[slot].tradeUrl` in a completed review. These links preserve the original search filters and price ceiling. The website controls sorting. Changing a URL's host alone can invalidate the base name inside the compressed query.
 
-Both planners and `pob_trade_review` accept an optional `link_locale`. Use the English PoB name in the search filter. To add a second link, provide the language and any exact base translations verified in the target trade UI.
+The item planner, both equipment planners and `pob_trade_review` accept an optional `link_locale`. Use the English PoB name in the search filter. To add a second link, provide the language and any exact base translations verified in the target trade UI.
 
 ```json
 {"link_locale":{"language":"fr","bases":{"Iron Ring":"Bague en fer"}}}
@@ -639,9 +683,9 @@ Both planners and `pob_trade_review` accept an optional `link_locale`. Use the E
 
 The server always retains `tradeUrl`. It adds `localizedTradeUrl` for language-neutral filters or matching base translations. Supported extra language tags are `de`, `es`, `fr`, `ja`, `ko`, `pt`, `ru` and `th`. Regional variants such as `pt-BR` use the primary language. Unknown languages, missing translations and named-item searches keep the English link alone. The server cannot check caller-supplied translations against the website. Leave out uncertain translations.
 
-Language preferences stay local to the plan. A cached review can override them without sending another market search. Pass `{"link_locale":{"language":"en"}}` to return only English links. When sharing a guide, check item and alternative links in the signed-in trade UI. A successful decode alone cannot confirm a live listing.
+Language preferences stay local to the plan. A cached equipment review can override them without sending another market search. Pass `{"link_locale":{"language":"en"}}` to return only English links. When sharing a guide, check item and alternative links in the signed-in trade UI. A successful decode alone cannot confirm a live listing.
 
-If the connection times out, check `live.tradeRun` and review that run before doing anything else. Never automatically repeat a search. `busy` means the current batch is running. For `review_previous_run`, collect the last run before starting another. For `login_required`, sign in within PoB. For `missing_league`, load an imported build. Keep the same live revision throughout the search and review.
+If the connection times out, check `live.tradeRun` and review the matching receipt. Use `pob_trade_items_review` for standalone items and `pob_trade_review` for equipment. Never automatically repeat a search. `busy` means the current batch is running. For `review_previous_run`, collect the last run before starting another. For `login_required`, sign in within PoB. Equipment searches require an imported league and the same live revision throughout the search and review.
 
 **Disable or remove.** Stop the server, close PoB2 and run `pob2-mcp install-live` without `--trade` to keep only the live build bridge, or `pob2-mcp remove-live` to restore the original module. Remove the corresponding client flags and restart both programs. Plans and cached listings in `PobMcp/market` remain local and may be deleted with the server stopped.
 
@@ -668,7 +712,7 @@ Use `pob_trade_filters` to prepare a price-sorted search for explicit stat range
 
 Each slot accepts a category, optional `base`, optional `pdps` bounds and 1–30 trade stat IDs with `min`, `max` or both. All of the specified stats must match. PoB owns the authenticated request. The tool accepts no URL, seller or account fields.
 
-Both planners require an explicit live or character context. For a cached character resolve `pob_context` with `build.source="character"` and `build.sha256` from `pob_character`. The bridge checks the character and league. A changed cache invalidates the plan. To avoid competing requests, disconnect any legacy Trader link before using this bridge.
+Both equipment planners require an explicit live or character context. For a cached character resolve `pob_context` with `build.source="character"` and `build.sha256` from `pob_character`. The bridge checks the character and league. A changed cache invalidates the plan. To avoid competing requests, disconnect any legacy Trader link before using this bridge.
 
 ### Optional update check
 

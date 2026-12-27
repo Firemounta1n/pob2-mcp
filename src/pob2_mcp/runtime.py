@@ -22,6 +22,11 @@ ORIGINALS = {
     "7ee33ef0aa97aedf5a953641ce29622abefe94f9329a4392c8b8d2e61cabe5e5",
 }
 PREVIOUS = {
+    # 0.15.0 before build-independent item searches, both line endings.
+    "866cb2a725dfcd2ce5a923a32fa53067e174664fe2b1a54ba1289240c5624f91",
+    "785834ed6b4b4aee0ecbeaab6b808b5ffc5177a26fd8c5d69e8d4ce536b6097f",
+    "bddb638699c4ef523e616341ca5011ad89717e247564ac060329890072611801",
+    "72f4b87d782ddec09b93dd20884a4b38a0eb4ac291f3cb94d551d03f5accaa0f",
     # Character refresh bridge before configurable fetch pages.
     "df0de948534e0bfc8876153e5d795e99de9582c1679009be50cbd033b08d1968",
     "7cfc4b5d55ce3d2f70a257799c53f5f07acf012d7979467a345444ba9fd16863",
