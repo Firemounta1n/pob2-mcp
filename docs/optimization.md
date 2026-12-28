@@ -6,6 +6,8 @@
 
 A player can start with one sentence, for example *I play this character, have 20 div, should I change gear, gems or passives?* The [upgrade workflow](../skills/pob2-gear/references/optimize.md) covers a saved build without any optional access. The same flow supports a matching live hero or cache. Live market submissions still require explicit search permission. No separate skill installation is necessary.
 
+For a broad review, match the character and league before choosing a reference. A web-enabled client can [compare the ascendancy on poe.ninja](../skills/pob2-gear/references/build-analysis.md) using `pob_guide(topic="build-analysis")` for guidance. Check popular setups, DPS leaders and affordable peers separately. Include the armour and jewellery needed to keep the build viable. For a narrow question or offline review, work directly from the selected build.
+
 - After `pob_status` call `pob_guide(topic="optimize")`. For one exact example use `pob_guide(tool="pob_optimize_links")`. Every command, including optional actions, has a schema-tested template and result guidance. Registration, readiness and permission are separate.
 - `pob_context` exposes passive point estimates where available. Treat projected points and zero checked combinations as unresolved. Read the [budget decision](../skills/pob2-gear/references/budget.md) before ranking purchases.
 - Re-optimize after proposed equipment via the optional [after_equipping parameter](../skills/pob2-gear/references/second-pass.md) without a save or a live edit. Compare the entire package on the original. Use the [player answer and progress check](../skills/pob2-gear/references/player-answer.md) to identify missing work and explain the result.

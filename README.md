@@ -44,7 +44,7 @@ Check [local data and scope](docs/live.md#local-data-and-scope) before sharing r
 
 ## Where to go next
 
-- [Compare saved builds](docs/analysis.md) and [plan upgrades](docs/optimization.md).
+- [Compare saved builds](docs/analysis.md), [check similar builds on poe.ninja](skills/pob2-gear/references/build-analysis.md) and [plan upgrades](docs/optimization.md).
 - [Model combat](docs/combat.md) and understand [what the engine covers](docs/engine-coverage.md).
 - [Check version migrations](docs/upgrading.md) for bridge changes, old trade clients and missing quest rewards.
 - [Explore the architecture](docs/architecture.md) or [run the tests](CONTRIBUTING.md#run-the-tests).

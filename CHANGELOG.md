@@ -7,8 +7,11 @@ See [Upgrading](docs/upgrading.md) for client and bridge changes.
 
 ## Unreleased
 
+## [0.17.1](https://github.com/Firemounta1n/pob2-mcp/releases/tag/v0.17.1) - 2026-12-28
+
 ### Changed
 
+- Broad build reviews now [compare the same ascendancy on poe.ninja](skills/pob2-gear/references/build-analysis.md). The guide separates common builds, DPS leaders and affordable peers, then checks the full cost of switching on the player's own build. Offline reviews still work.
 - Split installation, examples, tool permissions and upgrade instructions into a [documentation index](docs/README.md).
 - Moved bundled Lua files to `pob2_mcp/lua/`. Existing Live and Trade installations need no bridge change for this move.
 
@@ -16,6 +19,8 @@ See [Upgrading](docs/upgrading.md) for client and bridge changes.
 
 - Source archives now include the documentation and the Lua fixture required by the native test suite.
 - The [tool reference](docs/tools.md) distinguishes default tools from optional commands, including trade rechecks and saving a copy.
+
+[Compare with 0.17.0](https://github.com/Firemounta1n/pob2-mcp/compare/v0.17.0...v0.17.1)
 
 ## [0.17.0](https://github.com/Firemounta1n/pob2-mcp/releases/tag/v0.17.0) - 2026-12-27
 

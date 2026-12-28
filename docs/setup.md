@@ -45,7 +45,7 @@ uv tool install . --python 3.13
 If you already have a trusted wheel, skip the clone and [verify its checksum](upgrading.md#update-the-server). The [fork releases](https://github.com/Firemounta1n/pob2-mcp/releases) include versioned Windows builds. Use the actual path and filename of the wheel you chose.
 
 ```powershell
-uv tool install "C:\Downloads\pob2_mcp-0.17.0-py3-none-any.whl" --python 3.13
+uv tool install "C:\Downloads\pob2_mcp-0.17.1-py3-none-any.whl" --python 3.13
 ```
 
 Choose the directory containing the PoB2 executable. For a portable copy the default XML folder is `Builds` beside the executable. If `installed.cfg` exists the default is `Documents\Path of Building (PoE2)\Builds` under your home directory.

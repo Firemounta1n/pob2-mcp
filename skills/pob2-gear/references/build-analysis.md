@@ -1,5 +1,18 @@
 # Review the target and transition
 
+## Check the ascendancy before choosing a reference
+
+For a broad build review or a change of archetype, keep the player's chosen target and first check how the ascendancy is played in the same league and patch on [poe.ninja](https://poe.ninja/poe2/builds). Skip this for a narrow question or a fully specified one-off test.
+
+Use the client's web access for public builds. The MCP server does not fetch poe.ninja pages. Keep the player's export and account details local. If web access is unavailable or the player requests an offline review, continue with the confirmed PoB source and identify which comparisons remain unverified.
+
+- Start with the ascendancy alone. Record date, league, total indexed characters, and the leading main skills. Distinguish main skills, all equipped skills and the single skill displayed per leaderboard row. Usage overlaps. A shared utility skill alone does not identify a build. Report a different popular archetype explicitly, even when keeping the player's current one.
+- Compare three linked views. Use ascendancy-wide usage, the top DPS page with its actual row count, and a peer group with matching core skills, content, defensive needs and affordable gear. State filters, counts and missing data. Exclude dependencies such as Mageblood, Voices and Headhunter from the peer group if they are beyond the player's means. Inspect the remaining weapons, jewels, corruptions and socket contents for mirrored or unaffordable requirements. Verify costs before claiming affordability. Keep a named reference even if it falls outside the peer group.
+- Compare exports on the same skill part, weapon set and combat assumptions in PoB. Separate ranking DPS, burst damage, sustained damage and clear. For a conditional bonus run it both active and inactive. Identify what makes it reliable against a single enemy. If a link or export is inaccessible, name that gap and continue with verified data.
+- Build the transition on the confirmed current import. Check owned permutations first. For each enabling item price the armour, jewellery and other slots that can replace lost defences or attributes. Respect per-slot limits and total limits separately. Give the full package cost, unmet requirements, and a safe order to equip or revert. Retest all sets for requirements, accuracy, resistances, maximum hits and resource use. List any untested slots.
+
+## Inspect the target
+
 1. Establish the player's goal, content, preferred actions and tolerance for extra setup. If they named an author or build, verify the exact league, patch, update date and variant against the guide and its export. Link the sources. Distinguish the guide's text, export, video and your own reconstruction. Flag missing weapon sets, conflicting versions or inaccessible data. Without a named reference, define the desired outcome from the player's request.
 2. Read the full tree, ascendancy choices, allocated paths and masteries, all weapon sets, skill parts, supports, reservations, items, socket contents, jewels and anoint. Check class-specific node effects and repeated IDs. An expensive item may provide several hidden dependencies or just convenience. Record its individual effects before replacing it.
 3. Trace each essential mechanic from the first action through resource generation, trigger, damage, sustain and reset. Note which set creates the effect, which set benefits, how long it lasts, what consumes it, whether it can trigger itself and how it works on a lone target. Verify uncertain or changing mechanics against current sources. Separate confirmed behavior, author claims, PoB approximations and in-game tests.

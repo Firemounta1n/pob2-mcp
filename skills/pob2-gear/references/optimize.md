@@ -2,6 +2,8 @@
 
 “I play [hero], have 20 div, what gear, gems or passives should I change?” Treat the amount as a ceiling for everything. Start the analysis now. Answer in the player's language. Ask only for a missing decision that changes the result. For a narrow question use just the relevant checks. No external skill files are required.
 
+For a broad review, confirm the hero and league, then follow the [ascendancy comparison](build-analysis.md). Use `pob_guide(topic="build-analysis")` if you are reading this via MCP. Check the same league on poe.ninja before filtering for the player's skill. Separate popular alternatives, DPS leaders and realistic peers. Include the date, filters, counts and links. Offline, report the missing comparison and proceed with the player's build. Verify the reference's costs and model a transition on the player's actual gear. Treat an explicit per-slot range separately from a total budget.
+
 ## Establish two comparable baselines
 
 1. Read `pob_status`. Match the named character and revision. Saved XML works offline via `pob_builds` → `pob_snapshot` for skills, equipment, configs and passives → `pob_context` with name and sha256. For the editor use the current token. For the matching cache use `pob_character` and its digest. Never replace the requested hero with another source. If identity is ambiguous, ask which one.
@@ -21,7 +23,7 @@ Use `pob_guide(tool="pob_optimize_tree")` or another exact tool name for exact e
 
 ## Decide what to spend
 
-- A request to find purchases within a stated budget authorizes the relevant **trade** searches via PoB for the matching live or cached hero. Use the same approval for pages and finalist rechecks within scope. A general build review alone is offline. If trade is unavailable, give requirements, leave unknown costs unknown and withhold unverified purchases. Never invent listing prices.
+- A request to find purchases within a stated budget authorizes the relevant **trade** searches via PoB for the matching live or cached hero. Use the same approval for pages and finalist rechecks within scope. A general build review alone does not authorize trade submissions. If trade is unavailable, give requirements, leave unknown costs unknown and withhold unverified purchases. Never invent listing prices.
 - Feed verified costs and free changes into `pob_optimize_budget` as options or completed receipts. It ranks the supplied pool. Read **decision** before current.best. Compare bestFree and decisionBasis. Default 5 score points above free. Even review_upgrade needs checks. Give the saving target if nothing is worth buying.
 - For a gear finalist rerun sets, tree, supports, jewels and timing with the same nonempty `current.replay.after_equipping`. Use the **second-pass** chapter. These are incremental gains on that equipment. Return to the original for final costs and joint verification.
 - Replay A, B and A+B as separate `pob_test_changes` variants on each original goal. Include all prerequisites. Recheck resource costs, actual nodes and warnings. Replay specialized plans via `plans`. Never sum deltas. Only claim the best among checked alternatives. Inspect partialSearch and exhaustive even when truncated is false.
