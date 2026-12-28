@@ -1,11 +1,12 @@
 # Finalist availability and price checks
 
-Use `pob_trade_recheck` with `--live --trade` after ranking items in the same league, currency and build revision. It uses [PoB's Trader](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dev/src/Classes/TradeQuery.lua) and the existing [bridge](../src/pob2_mcp/market.lua). Only PoB sends marketplace searches. This tool cannot reserve or purchase items.
+Use `pob_trade_recheck` with `--live --trade` after ranking items in the same league, currency and build revision. It uses [PoB's Trader](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dev/src/Classes/TradeQuery.lua) and the existing [bridge](../src/pob2_mcp/lua/market.lua). Only PoB sends marketplace searches. This tool cannot reserve or purchase items.
 
 ## Prepare
 
 Keep the preferred package first and include up to two independently tested alternatives. For each offer, copy only the original `run_id`, `slot` and `key`. A moved jewel retains its original search slot. Add setup costs, changed runes and other fixed expenses once per package as `extra_cost` in the same currency. With the budget optimizer, copy each selected row's `recheck` object when it contains market offers. Replace the illustrative IDs and token.
 
+<!-- example pob_trade_recheck -->
 ```json
 {
   "token": "00000000000000000000000000000000",

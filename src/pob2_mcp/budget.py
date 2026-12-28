@@ -5,13 +5,13 @@ import math
 import re
 import time
 from collections import Counter
-from dataclasses import dataclass
 from decimal import Decimal
 from itertools import combinations
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, model_validator
 
+from .budget_picks import Pick, compatible, target
 from .character import match_live_character
 from .checks import Rules
 from .equipment import AfterEquipping, stage_equipment
@@ -40,14 +40,6 @@ from .trade_optimizer import (
 from .trade_shortlist import shortlist
 
 Action = Annotated[Equip | Skill | Tree, Field(discriminator="op")]
-
-
-def target(c):
-    if isinstance(c, Equip):
-        return ("item", c.slot)
-    if isinstance(c, Skill):
-        return ("gem", c.group, c.gem)
-    return ("node", c.node, c.action)
 
 
 class BudgetOption(Operation):
@@ -104,50 +96,6 @@ class BudgetOption(Operation):
                 if c.name is None and ((c.level or 0) > 21 or (c.quality or 0) > 23):
                     raise ValueError("Use base gem levels up to 21 and base quality up to 23.")
         return self
-
-
-@dataclass
-class Pick:
-    key: str
-    cost: Decimal
-    changes: list
-    listing: dict | None = None
-
-    @property
-    def kinds(self):
-        return {
-            ("jewel" if c.slot.startswith("Jewel ") else "equipment")
-            if isinstance(c, Equip)
-            else "tree"
-            if isinstance(c, Tree)
-            else "active"
-            if c.name is None
-            else "support"
-            for c in self.changes
-        }
-
-    def claims(self):
-        keys = {target(c) for c in self.changes}
-        for c in self.changes:
-            if isinstance(c, Equip) and c.id:
-                keys.add(("inventory", c.id))
-        if self.listing:
-            keys.add(("listing", self.listing["key"]))
-        if "tree" in self.kinds:
-            keys.add(("tree",))
-        return keys
-
-
-def compatible(combo):
-    if sum(len(p.changes) for p in combo) > 64:
-        return False
-    used = set()
-    for pick in combo:
-        keys = pick.claims()
-        if used.intersection(keys):
-            return False
-        used.update(keys)
-    return True
 
 
 def manual_picks(options, items):

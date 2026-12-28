@@ -19,9 +19,9 @@ from pob2_mcp.filters import SlotFilter
 from pob2_mcp.market import Market
 from pob2_mcp.profiles import ProfileSource, evaluate
 from pob2_mcp.restore import Recovery, pinned_files
-from pob2_mcp.runtime import PACKAGE, SUPPORTED_VERSIONS, Runtime
+from pob2_mcp.runtime import SUPPORTED_VERSIONS, Runtime
 from pob2_mcp.trade_links import TradeLocale
-from pob2_mcp.worker import run
+from pob2_mcp.worker import LUA_DIR, run
 
 
 def character():
@@ -64,7 +64,7 @@ def character():
 
 def frames(real, temp, market=False):
     """Boot native Lua with GUI calls stubbed and file exchange confined to a disposable directory."""
-    boot = (PACKAGE / "boot.lua").read_text()
+    boot = (LUA_DIR / "boot.lua").read_text()
     boot = boot.replace('GetScriptPath() return ""', "GetScriptPath() return opts.dir")
     boot = boot.replace(
         "function LoadModule(name, ...)",
@@ -271,8 +271,8 @@ class NativeTests(unittest.TestCase):
         program = b"\n".join(
             path.read_bytes()
             for path in (
-                PACKAGE / "mechanics.lua",
-                PACKAGE / "profiles.lua",
+                LUA_DIR / "mechanics.lua",
+                LUA_DIR / "profiles.lua",
                 Path(__file__).with_name("mechanics.lua"),
             )
         )

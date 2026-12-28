@@ -11,8 +11,7 @@ from typing import Annotated, Any, Literal
 from pydantic import Field
 
 from .character import match_live_character
-from .checks import ELEMENTS, EXTRA_STATS, Rules, violations
-from .market import METRICS
+from .checks import ELEMENTS, EXTRA_STATS, METRICS, Rules, violations
 from .models import Equip, Name, Operation
 from .optimization import SOURCE_FIELDS, is_number, pin_snapshot, preserve_caps
 from .purchases import GUARDS, Option, Price, Scenario, replay, update_frontier

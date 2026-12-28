@@ -5,6 +5,7 @@ from dataclasses import replace
 from decimal import Decimal
 from itertools import combinations
 
+from .budget_picks import Pick, compatible
 from .gear_analysis import _evaluate, _measure
 from .gear_positions import placements, ring_layouts
 from .models import Equip
@@ -43,8 +44,6 @@ def ring_pool(items, texts, locked):
 
 
 def _owned(move, texts):
-    from .budget import Pick
-
     key = "owned:" + "|".join(f"{dst}<-{src}" for dst, src in sorted(move.items()))
     return Pick(
         key, Decimal(0), [Equip(op="equip", slot=dst, text=texts[src]) for dst, src in move.items()]
@@ -130,8 +129,6 @@ def refine(
     report,
 ):
     """Screen the small manual equipment pool too. Failed singles may form a valid joint package."""
-    from .budget import compatible
-
     if not texts:
         return scheduled
     moves, capped = placements(texts)

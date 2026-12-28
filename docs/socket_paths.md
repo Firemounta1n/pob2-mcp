@@ -6,6 +6,7 @@
 
 This illustrative character has one free common point, can refund up to two points, and already owns an unused jewel with inventory ID 2. The second jewel is a hypothetical two-divine purchase. Replace the build, skills, socket choices and prices with your own inputs.
 
+<!-- example pob_optimize_socket_paths -->
 ```json
 {
   "goals": [

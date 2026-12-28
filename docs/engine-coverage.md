@@ -1,6 +1,6 @@
-# PoB2 engine coverage in MCP 0.15.0
+# PoB2 engine coverage
 
-[Upgrade workflow](skills/pob2-gear/references/optimize.md) · [Second pass](skills/pob2-gear/references/second-pass.md) · [Player answer](skills/pob2-gear/references/player-answer.md)
+[Documentation](README.md) · [Tools and permissions](tools.md) · [Upgrade workflow](../skills/pob2-gear/references/optimize.md) · [Second pass](../skills/pob2-gear/references/second-pass.md) · [Player answer](../skills/pob2-gear/references/player-answer.md)
 
 A detached gear baseline can be supplied to the tree, weapon-set, support, jewel, socket, rune, anoint, Full DPS and rotation reports listed in the second pass. These gains are conditional on that equipment. A joint replay on the original is still required. Search depth, unsupported mechanics, unverified play conditions and availability limit every conclusion.
 
@@ -8,9 +8,10 @@ This inventory describes the analysis surface of the installed Windows PoB2 0.28
 
 | Engine area | What the MCP client can do | What still needs work |
 | --- | --- | --- |
-| Agent onboarding | `pob_status.onboarding` and `pob_guide` expose capabilities, next checks and ten packaged references, including examples. | Installed permissions and available data still determine which actions are possible. |
+| Agent onboarding | `pob_status.onboarding` and `pob_guide` expose capabilities, guide topics, a progress check and an example for each tool. | A registered tool may still need a working bridge or a matching character. |
 | Scenario identity | `pob_context` resolves source, skill, config, weapon set, Full DPS groups and rules. Trade plans and submission require matching context IDs. | Confirm indirect damage, trigger frequency, resource supply and overlap with the actual rotation. |
 | Local trade data | `pob_trade_catalog` exposes local categories and stat IDs with ambiguity warnings. | Neither price nor live availability is in the local catalog. |
+| Standalone pricing | [Item searches](trade.md#price-items-without-a-build) use PoB's signed-in Trader with a specified league, budget and item filters. Review prices or price per use. | Listings are asking prices. This route does not evaluate a character or produce an equipment receipt. |
 | [Import](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dev/src/Classes/ImportTab.lua) | List saved XML, inspect the character cache or the live build, supply an exported PoB2 clipboard code as a comparison target. The optional live character refresh is separate. | No automatic URL fetch. No game planner file as a fully geared target. |
 | [Tree and Power Report](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dev/src/Classes/CalcsTab.lua) | `pob_nodes` searches by ID or English name. `pob_power_report` uses GetMiscCalculator for a node and its path or dependent refunds. Filter by point pool and test full changes in `pob_test_changes`. | No global solver. Check attribute choices, path legality and point budgets on a complete build. Mixed-pool refunds and jewel sockets are excluded. The scan stops at 1,200 candidates or a worker time threshold. |
 | [Compare](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dev/src/Classes/CompareTab.lua) | `pob_compare_builds` uses ImportBuild, ComparePowerBuilder and same-slot replacement calculations. It separates seven sections and flags distinct selections and configurations. | No automatic assignment of jewels to new sockets. Support impact may append a gem. Test legal swaps with a replacement slot. |
@@ -35,7 +36,8 @@ This inventory describes the analysis surface of the installed Windows PoB2 0.28
 | `pob_optimize_jewels` | Search joint assignments of equipped, inventory and priced jewels. Keep one physical instance per offer and verify finalists in the native build. | Allocated passive sockets only. Review locked items, unknown modifiers and heuristic search coverage. |
 | `pob_modifier_sources` | Query one native key with [ModStore](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2/blob/dev/src/Classes/ModStore.lua), compare sources, caps, global bonus probes and whole-passive removal estimates. | Individual scalar keys, selected context and ordinary nodes only. Verify local affixes as full item swaps. |
 | `pob_optimize_socket_paths` | Compare reachable socket paths and jewels with ordinary branches, including permitted refunds. | Confirm free points and protected nodes. A bounded search can miss an alternative. |
-| `pob_optimize_budget` | Rebuild mixed packages across skill groups and compare price tiers. | Static scores, estimated non-market costs and a bounded shortlist. |
+| `pob_analyze_gear` | Audit worn gear, free placements, modifier effects, affix tiers and search directions on a detached build. | Review unparsed modifiers, missing slots and placement limits. A search plan has no verified price. |
+| `pob_optimize_budget` | Rebuild mixed packages across skill groups, compare price tiers and report gains over the best feasible free placement. | Static scores, estimated non-market costs and a bounded shortlist. Recheck the winning package on the original character. |
 | `pob_trade_recheck` | Compare listing keys, full text and current prices across fresh native searches. | A missing listing is inconclusive. Explicit authorization is required for submitting a search. |
 
 ## Next integration candidates
@@ -45,4 +47,4 @@ This inventory describes the analysis surface of the installed Windows PoB2 0.28
 
 ## Verification
 
-Run the tests as described in the README with a stock PoB directory. Regression tests include source validation, permissions, identical builds, a level difference, a power path versus direct allocation, invalid plans, Full DPS selection, unique previews and direct XML checks of support and rune swaps. For a live smoke test compare one candidate to an actual detached change under the same token. Check the token, plan files and saved XML digests again afterwards.
+Run the [native tests](../CONTRIBUTING.md#native-tests) with a stock PoB directory. Regression tests cover source validation, permissions, identical builds, level differences, paths versus direct allocation, invalid plans, Full DPS selection, unique previews and direct XML checks of support and rune swaps. For a live smoke test compare one candidate to a detached change under the same token. Check the token, plan files and saved XML digests again afterwards.

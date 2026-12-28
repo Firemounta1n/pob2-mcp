@@ -4,6 +4,7 @@ Use `pob_modifier_sources` to investigate one modifier in the selected PoB MAIN 
 
 ## Discover modifier names
 
+<!-- example pob_modifier_sources -->
 ```json
 {
   "build": {"source":"saved", "name":"Example", "group":1},
@@ -17,6 +18,7 @@ Discovery lists candidate scalar modifier names before evaluating conditions. Fo
 
 ## Explain a specific bonus
 
+<!-- example pob_modifier_sources -->
 ```json
 {
   "build":{"source":"saved","name":"Example","config":2,"group":1},

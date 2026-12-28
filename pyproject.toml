@@ -11,15 +11,23 @@ requires-python = ">=3.12"
 dependencies = ["mcp>=1.30.0,<2", "pydantic>=2.10,<3", "httpx>=0.27,<1"]
 classifiers = ["Operating System :: Microsoft :: Windows"]
 
+[project.urls]
+Source = "https://github.com/nazarovsa/pob2-mcp"
+Issues = "https://github.com/nazarovsa/pob2-mcp/issues"
+
 [project.scripts]
 pob2-mcp = "pob2_mcp.__main__:main"
 
+[dependency-groups]
+dev = ["jsonschema>=4.18,<5", "ruff==0.17.7"]
+
 [tool.setuptools]
+include-package-data = false
 packages = ["pob2_mcp", "pob2_mcp.gear_guide"]
 package-dir = {"" = "src", "pob2_mcp.gear_guide" = "skills/pob2-gear"}
 
 [tool.setuptools.package-data]
-pob2_mcp = ["*.lua"]
+pob2_mcp = ["lua/*.lua"]
 "pob2_mcp.gear_guide" = ["SKILL.md", "references/*.md"]
 
 [tool.ruff]

@@ -8,12 +8,11 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field
 
-from .checks import EXTRA_STATS, Rules, violations
+from .checks import EXTRA_STATS, METRICS, Rules, violations
 from .equipment import AfterEquipping, stage_equipment
 from .gear_coverage import audit_coverage
 from .gear_inventory import audit_inventory
 from .gear_positions import move_group, placements, worn
-from .market import METRICS
 from .models import Name
 from .optimization import SOURCE_FIELDS, is_number, pin_snapshot, preserve_caps
 from .purchases import GUARDS, Price, Scenario

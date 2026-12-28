@@ -6,6 +6,7 @@
 
 Replace the illustrative token, group numbers, run ID and prices. Each scenario must use the same source revision. In the example we have 15 divines and will consider saving up to 60.
 
+<!-- example pob_optimize_budget -->
 ```json
 {
   "goals": [

@@ -69,8 +69,7 @@ class TradeScreen(unittest.TestCase):
 
     def exact(self, setup, groups):
         changes = [
-            [{"op": "equip", "slot": x["slot"], "text": x["raw"]} for x in group]
-            for group in groups
+            [{"op": "equip", "slot": x["slot"], "text": x["raw"]} for x in group] for group in groups
         ]
         return self.run_report(
             analysis=dict(setup, modeName="purchases"), tradeFinal=True, bundles=changes

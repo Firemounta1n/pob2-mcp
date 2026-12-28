@@ -12,9 +12,9 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, model_validator
 
 from .character import match_live_character
-from .checks import EXTRA_STATS, Rules, violations
+from .checks import EXTRA_STATS, METRICS, Rules, violations
 from .equipment import AfterEquipping, stage_equipment
-from .market import METRICS, Market
+from .market import Market
 from .models import Index, Name, Operation
 from .optimization import SOURCE_FIELDS, is_number, pin_snapshot, preserve_caps
 from .purchases import GUARDS, Price, Scenario, compare, update_frontier

@@ -112,21 +112,23 @@ def create(
         from .planner import planner_folder
 
         planner = planner_folder(planner)
-    register_analysis(
-        server, runtime, READ, character=character, live_export=live and trade, planner=planner
-    )
-    register_context(server, runtime, READ, character=character, live_export=live and trade)
+    sources = {"character": character, "live_export": live and trade}
+    register_analysis(server, runtime, READ, planner=planner, **sources)
+    register_context(server, runtime, READ, **sources)
     register_trade_catalog(server, runtime, READ)
-    register_tree_search(server, runtime, READ, character=character, live_export=live and trade)
-    register_weapon_tree(server, runtime, READ, character=character, live_export=live and trade)
-    register_purchases(server, runtime, READ, character=character, live_export=live and trade)
-    register_encounter(server, runtime, READ, character=character, live_export=live and trade)
-    register_rotation(server, runtime, READ, character=character, live_export=live and trade)
-    register_jewels(server, runtime, READ, character=character, live_export=live and trade)
-    register_socket_paths(server, runtime, READ, character=character, live_export=live and trade)
-    register_budget(server, runtime, READ, character=character, live_export=live and trade)
-    register_gear_analysis(server, runtime, READ, character=character, live_export=live and trade)
-    register_mod_sources(server, runtime, READ, character=character, live_export=live and trade)
+    for register in (
+        register_tree_search,
+        register_weapon_tree,
+        register_purchases,
+        register_encounter,
+        register_rotation,
+        register_jewels,
+        register_socket_paths,
+        register_budget,
+        register_gear_analysis,
+        register_mod_sources,
+    ):
+        register(server, runtime, READ, **sources)
 
     @server.resource("pob2://guides/gear", mime_type="text/markdown")
     def gear_guide() -> str:
@@ -363,9 +365,8 @@ def create(
             runtime,
             READ,
             LOCAL,
-            character=character,
-            live_export=live and trade,
             copies=profile_copies or can_save,
+            **sources,
         )
     if trade and live:
         register_market(server, Market(runtime, allow_character=character), profiles)

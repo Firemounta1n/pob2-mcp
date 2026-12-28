@@ -6,6 +6,43 @@ import os
 import sys
 from pathlib import Path
 
+# This file also runs under python -I, without any package imports.
+LUA_DIR = Path(__file__).parent / "lua"
+
+# Lua chunks share locals. Keep bootstrap first and the dispatcher last.
+OFFLINE_MODULES = (
+    "boot",
+    "snapshot",
+    "control",
+    "mechanics",
+    "measure_mechanics",
+    "profiles",
+    "market_eval",
+    "weapon_points",
+    "weapon_apply",
+    "power",
+    "weapon_scan",
+    "compare_builds",
+    "anoints",
+    "planner",
+    "links",
+    "supports",
+    "runes",
+    "contributions",
+    "uniques",
+    "plan_check",
+    "mod_sources",
+    "analysis",
+    "trade_setup",
+    "jewels",
+    "budget",
+    "offline",
+)
+
+
+def offline_program():
+    return b"\n".join((LUA_DIR / f"{name}.lua").read_bytes() for name in OFFLINE_MODULES)
+
 
 def run(program, data):
     ptr, size, string, integer = ct.c_void_p, ct.c_size_t, ct.c_char_p, ct.c_int
@@ -37,41 +74,10 @@ def run(program, data):
 
 
 if __name__ == "__main__":
-    root = Path(__file__).parent
     request = json.load(sys.stdin)
     if request.get("compile"):
         code = b'package.path="lua/?.lua;"..package.path;assert(loadstring(require("dkjson").decode(INPUT_JSON).compile));return "true"'
     else:
-        code = b"\n".join(
-            (root / (part + ".lua")).read_bytes()
-            for part in (
-                "boot",
-                "snapshot",
-                "control",
-                "mechanics",
-                "measure_mechanics",
-                "profiles",
-                "market_eval",
-                "weapon_points",
-                "weapon_apply",
-                "power",
-                "weapon_scan",
-                "compare_builds",
-                "anoints",
-                "planner",
-                "links",
-                "supports",
-                "runes",
-                "contributions",
-                "uniques",
-                "plan_check",
-                "mod_sources",
-                "analysis",
-                "trade_setup",
-                "jewels",
-                "budget",
-                "offline",
-            )
-        )
+        code = offline_program()
     with os.add_dll_directory(str(Path.cwd())):
         sys.stdout.buffer.write(run(code, json.dumps(request, ensure_ascii=False).encode()))

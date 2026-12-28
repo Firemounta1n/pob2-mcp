@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .files import atomic, build_path, publish, sha, verify
 from .rewards import legacy_quest_config, native_quests
+from .worker import LUA_DIR
 
 PACKAGE = Path(__file__).parent
 VERSION = "0.28.1"
@@ -51,9 +52,9 @@ def patch(source, trade=False):
     call = b'self:CallMode("OnFrame", self.inputEvents, self.viewPort)'
     if sha(source) not in ORIGINALS or source.count(frame) != 1 or source.count(call) != 1:
         raise ValueError("Unrecognized Main.lua. Refusing to modify it.")
-    extra = (PACKAGE / "market.lua").read_bytes() if trade else b"local market=nil"
+    extra = (LUA_DIR / "market.lua").read_bytes() if trade else b"local market=nil"
     code = b"\n".join(
-        [(PACKAGE / "snapshot.lua").read_bytes(), extra, (PACKAGE / "control.lua").read_bytes()]
+        [(LUA_DIR / "snapshot.lua").read_bytes(), extra, (LUA_DIR / "control.lua").read_bytes()]
     )
     code += b"\n"
     hook = b"\n\tif heroNative then pcall(heroPoll, self) end"

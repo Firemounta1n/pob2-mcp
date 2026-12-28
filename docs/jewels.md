@@ -10,6 +10,7 @@ Pass the usual `goals` without other options to examine the existing jewels. Eac
 
 This illustrative call uses one hypothetical jewel and one unused inventory item. Set the build name, active groups, prices and IDs from the actual source.
 
+<!-- example pob_optimize_jewels -->
 ```json
 {
   "goals": [

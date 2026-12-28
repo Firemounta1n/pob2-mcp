@@ -12,7 +12,7 @@ from typing import Annotated, Any, Literal
 from pydantic import Field
 
 from .character import match_live_character
-from .checks import EXTRA_STATS, Rules
+from .checks import EXTRA_STATS, METRICS, Rules
 from .equipment import AfterEquipping, stage_equipment
 from .jewels import (
     MAX_CANDIDATES,
@@ -25,7 +25,7 @@ from .jewels import (
     _valid_ehp,
     candidates_for,
 )
-from .market import METRICS, Market
+from .market import Market
 from .models import Index
 from .optimization import SOURCE_FIELDS, pin_snapshot
 from .purchases import GUARDS, Price, Scenario, compare, update_frontier

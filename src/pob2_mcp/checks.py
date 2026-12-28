@@ -6,6 +6,41 @@ from pydantic import BaseModel, ConfigDict, Field
 
 ELEMENTS = ("Fire", "Cold", "Lightning", "Chaos")
 EXTRA_STATS = ("Mana", "Spirit", "ChaosInoculation", *("Missing" + e + "Resist" for e in ELEMENTS))
+METRICS = (
+    "Life",
+    "EnergyShield",
+    "Evasion",
+    "Armour",
+    "BlockChance",
+    "TotalEHP",
+    "PhysicalMaximumHitTaken",
+    "ChaosMaximumHitTaken",
+    "FireMaximumHitTaken",
+    "ColdMaximumHitTaken",
+    "LightningMaximumHitTaken",
+    "FireResistTotal",
+    "ColdResistTotal",
+    "LightningResistTotal",
+    "ChaosResistTotal",
+    "Str",
+    "Dex",
+    "Int",
+    "ReqStr",
+    "ReqDex",
+    "ReqInt",
+    "SpiritUnreserved",
+    "Spirit",
+    "ManaUnreserved",
+    "ManaPerSecondCost",
+    "CombinedDPS",
+    "TotalDPS",
+    "AverageDamage",
+    "ShockChance",
+    "CurrentShock",
+    "Speed",
+    "HitChance",
+)
+
 Resistance = Literal["cap", "ignore"] | Annotated[int, Field(ge=-200, le=200)]
 Pool = Literal["auto", "ignore", "required"]
 

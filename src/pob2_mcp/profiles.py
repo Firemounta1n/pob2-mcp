@@ -7,9 +7,8 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, StrictBool, StrictInt, model_validator
 
 from .character import inspect_character, read_cache
-from .checks import EXTRA_STATS, Rules, violations
+from .checks import EXTRA_STATS, METRICS, Rules, violations
 from .files import build_path, publish, sha, verify
-from .market import METRICS
 from .models import Digest, Index, Name, Operation, Token
 
 Profile = Literal["baseline", "mapping", "boss", "burst"]

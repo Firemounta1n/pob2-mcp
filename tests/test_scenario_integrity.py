@@ -10,9 +10,9 @@ from test_trade_screen import GRANT, RING, WAND, XML
 from pob2_mcp.encounter import Phase, encounter
 from pob2_mcp.rotation import _compile, _setups
 from pob2_mcp.rotation_inputs import Ability
-from pob2_mcp.runtime import PACKAGE, Runtime
+from pob2_mcp.runtime import Runtime
 from pob2_mcp.trade_rotation import TradeRotation, _run
-from pob2_mcp.worker import run
+from pob2_mcp.worker import LUA_DIR, run
 
 BASE = {"source": "saved", "name": "Synthetic", "group": 2}
 
@@ -105,7 +105,7 @@ class NativeIntegrity(unittest.TestCase):
 
     def test_check_sources_uses_trial_skills_and_replaced_item_ids(self):
         program = (
-            (PACKAGE / "mechanics.lua").read_bytes()
+            (LUA_DIR / "mechanics.lua").read_bytes()
             + b"""
 SkillType={AppliesParried=1}
 local group={enabled=true,set1=true,sourceItem={id=5}}

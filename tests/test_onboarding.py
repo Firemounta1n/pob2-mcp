@@ -16,8 +16,18 @@ from mcp import ClientSession, StdioServerParameters, stdio_client
 from pydantic import AnyUrl
 
 from pob2_mcp.__main__ import main
-from pob2_mcp.runtime import Runtime
+from pob2_mcp.runtime import VERSION, Runtime
 from pob2_mcp.server import create
+
+
+def stub_home(root):
+    """Enough for stdio discovery and read-only metadata, with no executable PoB code."""
+    home = root / "Test PoB"
+    (home / "Modules").mkdir(parents=True)
+    for name in ("Modules/Main.lua", "lua51.dll", "Launch.lua"):
+        (home / name).touch()
+    (home / "manifest.xml").write_text(f'<PoBVersion><Version number="{VERSION}"/></PoBVersion>')
+    return home
 
 
 class FirstConnectionTests(unittest.IsolatedAsyncioTestCase):
@@ -25,11 +35,7 @@ class FirstConnectionTests(unittest.IsolatedAsyncioTestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
-        home = self.root / "Test PoB"
-        (home / "Modules").mkdir(parents=True)
-        for name in ("Modules/Main.lua", "lua51.dll", "Launch.lua"):
-            (home / name).touch()
-        (home / "manifest.xml").write_text('<PoBVersion><Version number="0.28.1"/></PoBVersion>')
+        home = stub_home(self.root)
         self.runtime = Runtime(home, self.root / "Custom Builds")
         self.runtime.builds.mkdir()
 
@@ -100,8 +106,8 @@ class FirstConnectionTests(unittest.IsolatedAsyncioTestCase):
 
 
 @unittest.skipUnless(
-    os.environ.get("POB2_WHEEL_PYTHON") and os.environ.get("POB2_TEST_HOME"),
-    "Set POB2_WHEEL_PYTHON and POB2_TEST_HOME to test the installed wheel",
+    os.environ.get("POB2_WHEEL_PYTHON"),
+    "Set POB2_WHEEL_PYTHON to test the installed wheel",
 )
 class InstalledWheelTests(unittest.IsolatedAsyncioTestCase):
     async def test_read_only_stdio(self):
@@ -110,8 +116,9 @@ class InstalledWheelTests(unittest.IsolatedAsyncioTestCase):
         # Reject an editable install that could read the repository's fallback guide.
         package = python.parent.parent / "Lib" / "site-packages" / "pob2_mcp"
         self.assertTrue((package / "gear_guide" / "SKILL.md").is_file(), str(package))
-        home = Path(os.environ["POB2_TEST_HOME"]).resolve(strict=True)
         with tempfile.TemporaryDirectory(prefix="Wheel test ") as folder:
+            stock = os.environ.get("POB2_TEST_HOME")
+            home = Path(stock).resolve(strict=True) if stock else stub_home(Path(folder))
             builds = Path(folder) / "Redirected Builds"
             builds.mkdir()
             fixture = builds / "Example.xml"

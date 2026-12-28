@@ -8,49 +8,18 @@ import time
 from collections import Counter
 from decimal import Decimal
 
+from .analysis import ReportBuild
 from .character import inspect_character, match_live_character
-from .checks import EXTRA_STATS, Rules, violations
+from .checks import EXTRA_STATS, METRICS, Rules, violations
+from .context import context_id
 from .files import atomic, sha
+from .optimization import SOURCE_FIELDS
 from .trade_links import TradeLocale, offer_urls, trade_urls
 
 DEFAULT_PAGES = 10
 # Plans created before per-slot pagination always requested two pages.
 LEGACY_PAGES = 2
 
-METRICS = (
-    "Life",
-    "EnergyShield",
-    "Evasion",
-    "Armour",
-    "BlockChance",
-    "TotalEHP",
-    "PhysicalMaximumHitTaken",
-    "ChaosMaximumHitTaken",
-    "FireMaximumHitTaken",
-    "ColdMaximumHitTaken",
-    "LightningMaximumHitTaken",
-    "FireResistTotal",
-    "ColdResistTotal",
-    "LightningResistTotal",
-    "ChaosResistTotal",
-    "Str",
-    "Dex",
-    "Int",
-    "ReqStr",
-    "ReqDex",
-    "ReqInt",
-    "SpiritUnreserved",
-    "Spirit",
-    "ManaUnreserved",
-    "ManaPerSecondCost",
-    "CombinedDPS",
-    "TotalDPS",
-    "AverageDamage",
-    "ShockChance",
-    "CurrentShock",
-    "Speed",
-    "HitChance",
-)
 CURRENCIES = {"div": "divine", "ex": "exalted", "c": "chaos"}
 
 
@@ -137,9 +106,6 @@ class Market:
             request = dict(source, market=kwargs)
         else:
             # Only pass validated selection fields into the same detached flow as optimizers.
-            from .analysis import ReportBuild
-            from .optimization import SOURCE_FIELDS
-
             if not isinstance(report, dict) or SOURCE_FIELDS.intersection(report):
                 raise ValueError("Invalid cached selection.")
             selection = ReportBuild(source="saved", name="Selection", **report)
@@ -214,9 +180,6 @@ class Market:
         source = self.source(h, character_sha256)
         params = {"skill": skill, "group": group, "noBanner": no_banner}
         if report_build is not None:
-            from .context import context_id
-            from .optimization import SOURCE_FIELDS
-
             rules = rules or Rules()
             if context_id(report_build, sha(source["xml"].encode()), rules) != expected_context:
                 raise ValueError("Context or exported hero changed. Refresh pob_context.")
