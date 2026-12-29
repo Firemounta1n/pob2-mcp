@@ -1,11 +1,17 @@
 """Verify fast screening and exact re-equipping on synthetic PoB snapshots."""
 
+import base64
+import gzip
+import json
 import os
 import unittest
+
+from test_jewels import XML as JEWEL_XML
 
 from pob2_mcp.checks import EXTRA_STATS
 from pob2_mcp.market import METRICS
 from pob2_mcp.runtime import Runtime
+from pob2_mcp.trade_links import offer_urls
 
 
 def wand(grant=False, damage=25):
@@ -18,6 +24,12 @@ def wand(grant=False, damage=25):
 
 def ring(life):
     return f"Rarity: RARE\nTest Ring\nIron Ring\nItem Level: 70\nImplicits: 0\n+{life} to maximum Life"
+
+
+def offer_query(selector, price):
+    url = offer_urls("Test", {"currency": "divine", "price": price}, selector)["tradeUrl"]
+    payload = url.rsplit("/", 1)[1]
+    return json.loads(gzip.decompress(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))))
 
 
 # A weapon-granted group precedes the chosen spell. Changing weapons can remove
@@ -79,6 +91,97 @@ class TradeScreen(unittest.TestCase):
         return self.run_report(
             analysis=dict(SELECT, modeName="trade_screen", metrics=STATS, swaps=groups)
         )
+
+    def test_jewel_offer_url_uses_the_jewel_mana_on_kill_filter(self):
+        if self.runtime.version != "0.28.1":
+            self.skipTest("Trade IDs and socket fixture verified on PoB 0.28.1")
+        raw = """Rarity: Rare
+Pandemonium Joy
+Sapphire
+Item Level: 71
+Implicits: 0
+18% increased Critical Damage Bonus
+Recover 2% of maximum Mana on Kill
+{desecrated}12% increased Elemental Damage
+{crafted}19% increased maximum Energy Shield"""
+        swaps = [[{"slot": "Jewel 31683", "raw": raw}]]
+        result = self.runtime.worker(
+            {"name": "Synthetic", "xml": JEWEL_XML, "market": {"swaps": swaps, "metrics": ["Life"]}}
+        )
+        selector = result["trials"][0]["selectors"][0]
+        query = offer_query(selector, 25)
+        self.assertEqual(query["type"], "Sapphire")
+        self.assertEqual(
+            {mod["id"]: mod["value"] for mod in query["stats"][0]["filters"]},
+            {
+                "explicit.stat_3556824919": {"min": 18, "max": 18},
+                "explicit.stat_1604736568": {"min": 2, "max": 2},
+                "desecrated.stat_3141070085": {"min": 12, "max": 12},
+                "crafted.stat_2482852589": {"min": 19, "max": 19},
+            },
+        )
+
+    def test_ring_keeps_the_generic_mana_on_kill_filter(self):
+        raw = ring(95) + "\nRecover 2% of maximum Mana on Kill"
+        report = self.screen([[{"slot": "Ring 1", "raw": raw}]])
+        filters = report["trials"][0]["selectors"][0]["filters"]
+        self.assertIn({"id": "explicit.stat_1030153674", "value": {"min": 2, "max": 2}}, filters)
+
+    def test_gold_ring_offer_url_combines_explicit_rarity_only(self):
+        raw = """Rarity: Rare
+Miracle Band
+Gold Ring
+Item Level: 79
+Implicits: 1
+15% increased Rarity of Items found
+Adds 1 to 48 Lightning damage to Attacks
++150 to maximum Mana
+19% increased Rarity of Items found
++19% to all Elemental Resistances
+{desecrated}+19% to Lightning and Chaos Resistances
+{crafted}16% increased Rarity of Items found"""
+        report = self.screen([[{"slot": "Ring 1", "raw": raw}]])
+        selector = report["trials"][0]["selectors"][0]
+        query = offer_query(selector, 32)
+        self.assertEqual(query["type"], "Gold Ring")
+        self.assertEqual(
+            query["stats"][0]["filters"],
+            [
+                {"id": "implicit.stat_3917489142", "value": {"min": 15, "max": 15}},
+                {"id": "explicit.stat_1050105434", "value": {"min": 150, "max": 150}},
+                {"id": "explicit.stat_3917489142", "value": {"min": 35, "max": 35}},
+                {"id": "explicit.stat_2901986750", "value": {"min": 19, "max": 19}},
+                {"id": "desecrated.stat_3465022881", "value": {"min": 19, "max": 19}},
+            ],
+        )
+
+    def test_explicit_total_includes_late_rolls_after_six_filters(self):
+        raw = """Rarity: Rare
+Test Ring
+Gold Ring
+Item Level: 79
+Implicits: 1
+15% increased Rarity of Items found
+16% increased Rarity of Items found
++150 to maximum Mana
++90 to maximum Life
++16% to all Elemental Resistances
++20% to Chaos Resistance
+19% increased Rarity of Items found"""
+        groups = [
+            [{"slot": "Ring 1", "raw": raw.replace("\n16% increased", "\n" + tag + "16% increased")}]
+            for tag in ("", "{crafted}", "{fractured}{forgemarked}", "{desecrated}")
+        ]
+        for trial in self.screen(groups)["trials"]:
+            filters = trial["selectors"][0]["filters"]
+            self.assertEqual(len(filters), 6)
+            self.assertEqual(
+                filters[:2],
+                [
+                    {"id": "implicit.stat_3917489142", "value": {"min": 15, "max": 15}},
+                    {"id": "explicit.stat_3917489142", "value": {"min": 35, "max": 35}},
+                ],
+            )
 
     def test_batch_matches_final_with_borrowed_weapon_and_shifted_groups(self):
         groups = [[WAND], [RING], [GRANT], [WAND, RING]]

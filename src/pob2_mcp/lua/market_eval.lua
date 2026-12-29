@@ -1,6 +1,6 @@
 -- Runs only in the detached worker. Keep all active skills and the active sets.
 -- Resolve English modifier lines against PoB's bundled trade data. Only exact,
--- unambiguous single rolls are useful here. Do not guess ranges or combined rolls.
+-- unambiguous single-number lines are useful here. Do not guess ranges.
 local function tradeSelectors()
     local lookup={}
     local ok,sections=pcall(LoadModule,"Data/TradeSiteStats")
@@ -15,23 +15,45 @@ local function tradeSelectors()
     end
     return function(item,raw)
         local result={base=item.baseName,itemLevel=item.itemLevel,filters={}}
+        local isJewel=item.type=="Jewel" and item.base.subType~="Charm"
+        local function resolve(kind,text)
+            local key=kind..":"..text
+            -- Item text omits the trade-only suffix. A false match is ambiguous.
+            if isJewel and lookup[key.." (Jewel)"]~=nil then return lookup[key.." (Jewel)"] end
+            return lookup[key]
+        end
         local seen,remaining={},nil
         for line in raw:gmatch("[^\r\n]+") do
             if remaining then
-                local kind=remaining>0 and "implicit" or "explicit"
+                local implicit=remaining>0
+                local kind=implicit and "implicit" or "explicit"
                 remaining=remaining-1
                 for flag in line:gmatch("{(%a+)}") do
-                    if flag=="crafted" or flag=="fractured" or flag=="desecrated" then kind=flag end
-                    if flag=="rune" or flag=="enchant" then kind="skip" end
+                    if flag=="rune" or flag=="enchant" then kind="skip" break end
+                    if not implicit and (flag=="crafted" or flag=="fractured" or flag=="desecrated") then
+                        kind=flag
+                    end
                 end
                 local clean=line:gsub("{%a+}","")
                 local text,count=clean:gsub("%+?%d+%.?%d*","#")
-                local id=count==1 and lookup[kind..":"..text]
+                local id=count==1 and resolve(kind,text)
                 local value=tonumber(clean:match("%d+%.?%d*"))
-                if id and value and not seen[id] then
-                    seen[id]=true
-                    table.insert(result.filters,{id=id,value={min=value,max=value}})
-                    if #result.filters>=6 then break end
+                if id and value then
+                    -- Trade indexes repeated explicit rolls by their total. Keep a
+                    -- lone roll's original kind and never include the base implicit.
+                    local totalId=not implicit and resolve("explicit",text)
+                    if totalId and id:gsub("^%a+%.","explicit.")~=totalId then totalId=nil end
+                    local previous=seen[totalId or id]
+                    if previous and totalId then
+                        local sum=previous.value.min+value
+                        previous.id=totalId
+                        previous.value={min=sum,max=sum}
+                    elseif not previous and #result.filters<6 then
+                        -- Later lines can still contribute to these six filters.
+                        local filter={id=id,value={min=value,max=value}}
+                        seen[totalId or id]=filter
+                        table.insert(result.filters,filter)
+                    end
                 end
             else
                 remaining=tonumber(line:match("^Implicits: (%d+)$"))
