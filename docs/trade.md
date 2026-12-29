@@ -78,6 +78,8 @@ The top-level `tradeUrl` reopens the original filters. Each offer's link narrows
 
 Each ranked result includes an `offers` array. Use each offer's `name`, `cost` and `tradeUrl` to show separate links for both items in a pair. The URL uses PoB's compressed search format and filters by league, base, item level when available and recognized modifier rolls. With fewer than three matched rolls it also filters by the original price. Otherwise it can find a repriced item. The returned cost and budget calculation always reflect the original snapshot. It contains no seller name or login data. Creating a link does not contact the market. A filtered search can match multiple items or none after a sale or price change. Check the name, item details and current price before trading.
 
+Offer links use up to six recognized modifier filters. Repeated explicit values for the same stat count toward one total, including matches found after the sixth filter. On a Gold Ring with 15% implicit rarity, 19% explicit rarity and 16% crafted rarity, the link filters for 15% implicit and 35% explicit. For jewels, the same wording can have a separate trade ID. A Sapphire and a ring with mana recovery on kill use different IDs.
+
 ## Trade rotation replay
 
 Pass one or more completed local receipts with the same league and currency. Replace the illustrative run ID and token. Choose groups and measurements for your build. In this example a player manually casts a single-hit ability. Each goal first screens items and complete packages. The selected rotation then determines their final order.

@@ -8,8 +8,8 @@
 | --- | --- |
 | Saved builds only | Update the server, run `doctor` and reconnect. No module installation is needed. |
 | Live without Trade | Check the bridge state after updating. Enable [Live](live.md) only if you use it. |
-| Trade on MCP 0.15.0 or earlier | Follow [Trade bridge](#trade-bridge) when upgrading to 0.17.1. |
-| Trade on MCP 0.16.0 or 0.17.0 | Keep the current bridge. Update the server and reconnect. |
+| Trade on MCP 0.15.0 or earlier | Follow [Trade bridge](#trade-bridge) when upgrading to 0.17.2. |
+| Trade on MCP 0.16.0, 0.17.0 or 0.17.1 | Keep the current bridge. Update the server and reconnect. |
 | Equipment planner client written before MCP 0.14.0 | [Migrate the planner calls](#trade-client-migration) and regenerate plans. |
 | Older saved builds opened in PoB2 0.27.0 or 0.28.1 | Check [campaign rewards](#campaign-rewards) before trusting totals. |
 
@@ -27,14 +27,14 @@ uv tool install . --python 3.13 --force
 For a downloaded wheel, compare its SHA-256 with the corresponding line in the release's `SHA256SUMS.txt`. Replace the example filename with the exact wheel you verified. Use the wheel command instead of the checkout commands.
 
 ```powershell
-Get-FileHash .\pob2_mcp-0.17.1-py3-none-any.whl -Algorithm SHA256
+Get-FileHash .\pob2_mcp-0.17.2-py3-none-any.whl -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
 After the hashes match, install the wheel.
 
 ```powershell
-uv tool install --python 3.13 --force .\pob2_mcp-0.17.1-py3-none-any.whl
+uv tool install --python 3.13 --force .\pob2_mcp-0.17.2-py3-none-any.whl
 ```
 
 Run `pob2-mcp doctor --home "C:\Games\PoB2"` with your own folder. Check the bridge state and PoB version. Reconnect and verify `pob_status.serverVersion`, `access` and `onboarding.issues`. The guide ships with the wheel. If you also use a [client skill](setup.md#planning-a-build-transition), update the complete directory including its references.

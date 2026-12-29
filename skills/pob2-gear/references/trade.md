@@ -37,7 +37,9 @@ Price all required components in the current league. Use `pob_trade_filters` for
 
 A review retains the bound selection. Use multiple goals with the same revision in `pob_optimize_trade` or `pob_optimize_budget` for another skill or scenario. Confirm setup costs and non-quantified enabling modifiers.
 
-Use `pair` only for two slots included in that same run, such as both slots of the weights plan below. Inspect `received`, `checked`, `eligible` and `excludedByReason`. Eligible results can lose damage or protection. Re-evaluate the exact finalists against both goals. For exact links use `offers[].tradeUrl` and available localized links, never a manually modified URL. A broad results link does not establish a suitable backup. Test cheaper alternatives under the slot cap and preserve the conditions that made the original work.
+Use `pair` only for two slots included in that same run, such as both slots of the weights plan below. Inspect `received`, `checked`, `eligible` and `excludedByReason`. Eligible results can lose damage or protection. Re-evaluate the exact finalists against both goals. Test cheaper alternatives under the slot cap and preserve the conditions that made the original work.
+
+Use `offers[].tradeUrl` and the available localized link as returned. A filtered search can match multiple items. Verify the base, rolls and price before naming a listing. Keep implicit rolls separate when checking repeated explicit values. For example, a ring with 15% implicit rarity, 19% explicit and 16% crafted should have filters for 15% implicit and 35% explicit. For jewels, check the jewel-specific trade ID when available, even if a ring has the same modifier text.
 
 Inspect `coverage.slots` and `coverage.pairs` separately. A total of 100 received from two slots could be 50 in each. The requested page count is only a ceiling. A missing slot, no acceptable singles and no compatible pairs are different outcomes.
 

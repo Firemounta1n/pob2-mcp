@@ -7,6 +7,15 @@ See [Upgrading](docs/upgrading.md) for client and bridge changes.
 
 ## Unreleased
 
+## [0.17.2](https://github.com/Firemounta1n/pob2-mcp/releases/tag/v0.17.2) - 2026-12-29
+
+### Fixed
+
+- [Equipment offer links](docs/trade.md) now add matching explicit rolls even when the last one appears after the sixth filter. A Gold Ring with 19% and 16% explicit rarity uses 35% for that filter and keeps its implicit rarity separate.
+- Jewel links use the jewel-specific trade filter when available. This fixes mana recovery on kill for a Sapphire while keeping the ring filter unchanged. Both fixes come from [upstream](https://github.com/nazarovsa/pob2-mcp/commit/3aafae3952a190dc480ea86a33c6fdf97f13ed68).
+
+[Compare with 0.17.1](https://github.com/Firemounta1n/pob2-mcp/compare/v0.17.1...v0.17.2)
+
 ## [0.17.1](https://github.com/Firemounta1n/pob2-mcp/releases/tag/v0.17.1) - 2026-12-28
 
 ### Changed
