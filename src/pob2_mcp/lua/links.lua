@@ -1,6 +1,16 @@
 -- Evaluate support combinations on the original group in a detached worker.
 -- Unchanged gems retain their original instances and levels. Only permutations
 -- of newly inserted support gems are collapsed. No scores are added together.
+-- Match the edit guard in control.lua. Never return the raw source string
+-- (it can include the player's item name). Applies to detached analyses only.
+local function activeSkillGrant(group)
+    if not group then return end
+    local src=type(group.source)=="string" and group.source or ""
+    if group.sourceNode or src:match("^Tree:") then return "tree" end
+    if group.sourceItem or src:match("^Item:") then return "item" end
+    if group.source then return "other" end
+end
+
 local function searchLinks(b,q,ctx)
     local slots, original, occupied = {}, {}, {}
     local replaceable = {}
@@ -60,6 +70,7 @@ local function searchLinks(b,q,ctx)
     local maxChanges=math.min(q.maxChanges or 5,#slots)
     local result={
         skill=ctx.skill, group=b.mainSocketGroup, sockets=slots, current=original, baseline=ctx.baseline,
+        activeGrant=activeSkillGrant(b.skillsTab.socketGroupList[b.mainSocketGroup]),
         baseCosts=ctx.baseCosts, metrics=q.metrics, maxChanges=maxChanges, maxTrials=budget,
         mode=q.candidates and "specified" or "screened", candidates=#candidates,
         screened=0, screenedOut={}, shortlist={}, checked=0, evaluated=0, total=0,

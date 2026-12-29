@@ -15,7 +15,11 @@ Write in the player's language. Lead with one next move and the reason. Keep tec
 3. For gems name the parent skill, actual position, old and new names, level, quality and socket requirements. For passives give names, orientation and refund order including travel. A node ID alone cannot guide a player. For jewels describe the socket and the item it replaces. Explain what happens to removed gear.
 4. Distinguish owned, verified, hypothetical, archived and unavailable. Without live prices provide minimum requirements and a conditional ranking. A missing cost prevents a certified total. An old price does not establish a current floor. Never buy, reserve or contact sellers.
 
-## Optional gap check
+## Evidence before the final answer
+
+On MCP 0.18 or later use [the observed audit](audit.md) in the same stdio process. Give the player the measured result, the main trade-off and only material gaps. Report failed comparisons, untreated gear, unexplained imported passives, partial pools, unverified listing prices and missing rotation conditions when they affect the decision. Avoid claiming a global optimum.
+
+## Optional planning checklist
 
 Supply only observations you actually made. Omit untried steps. Use `limited` for bounded checks, `blocked` for unavailable work and `not_applicable` only with a reason. Set `gear_changed` for an equipment finalist and `paid_recommendation` if you intend to suggest spending. The result checks your declared coverage. It does not read call history or certify an upgrade. Do not print the checklist mechanically.
 

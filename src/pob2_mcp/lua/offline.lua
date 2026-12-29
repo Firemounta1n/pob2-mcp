@@ -78,15 +78,76 @@ local function anchorAnalysisGroups(b,q,primary,changes)
                 opts.group_sets[tostring(positions[refs[tonumber(key)].group])]=sets
             end
         end
+        if q.disabledGroups then opts.disabledGroups={} end
         for i,id in ipairs(q.disabledGroups or {}) do
             opts.disabledGroups[i]=positions[refs[id].group]
         end
-        local mapped=copyTable(changes,true)
+        -- PoB's second argument means noRecurse. Never overwrite the original
+        -- group on the first pass, since we check the anchors again afterwards.
+        local mapped=copyTable(changes)
         for _,change in ipairs(mapped) do
             if change.op=="skill" then change.group=positions[refs[change.group].group] end
         end
         if q.supports then opts.supports=mapped end
         return opts,mapped
+    end
+end
+
+-- A closed permutation of worn copies is one operation on a disposable build.
+-- Release only destinations whose old ID is requested by another destination.
+-- Never clear an untouched slot, permit a duplicate ID or change editor behavior.
+do
+    local sequential = offlineApply
+    offlineApply = function(b,q)
+        if b.abortSave and request.analysis and request.analysis.modeName=="bundles"
+                and q.mode=="edit" and q.changes[1] and q.changes[1].op=="weapon_plan" then
+            local plan, balance = q.changes[1], {}
+            for _,id in ipairs(plan.refund) do
+                local node=b.spec.allocNodes[id]
+                if not node then error({code="invalid_weapon_refund"}) end
+                local pool=node.allocMode or 0
+                balance[pool]=(balance[pool] or 0)+1
+            end
+            for _,step in ipairs(plan.add) do
+                balance[step.set]=(balance[step.set] or 0)-1
+            end
+            for _,n in pairs(balance) do
+                if n~=0 then error({code="weapon_pool_mismatch"}) end
+            end
+            local reason=applyWeaponPlan(b,plan,{})
+            if reason then error({code=reason}) end
+            frame()
+            local rest={}
+            for i=2,#q.changes do rest[#rest+1]=q.changes[i] end
+            if #rest==0 then return end
+            q={mode="edit",changes=rest}
+        end
+        if not b.abortSave or not (request.analysis or request.budget)
+                or q.mode ~= "edit" or #q.changes < 2 then return sequential(b,q) end
+        local assigned, requested, release = {}, {}, {}
+        for _,change in ipairs(q.changes) do
+            if change.op == "equip" then
+                local slot = b.itemsTab.slots[change.slot]
+                if not slot or slot.nodeId or assigned[change.slot] then return sequential(b,q) end
+                assigned[change.slot] = change
+                if change.id and change.id ~= 0 then
+                    if requested[change.id] then error({code="duplicate_item"}) end
+                    requested[change.id] = change.slot
+                end
+            end
+        end
+        for key in pairs(assigned) do
+            local id = b.itemsTab.slots[key].selItemId
+            if requested[id] and requested[id] ~= key then
+                release[#release+1] = {op="equip",slot=key,id=0}
+            end
+        end
+        if #release == 0 then return sequential(b,q) end
+        sequential(b,{mode="edit",changes=release})
+        sequential(b,q)
+        for id,key in pairs(requested) do
+            if b.itemsTab.slots[key].selItemId ~= id then error({code="lost_equipment"}) end
+        end
     end
 end
 
@@ -219,9 +280,18 @@ local function evaluate(changes)
     local before = {ChaosInoculation=stats.ChaosInoculation,
         MissingChaosResist=stats.MissingChaosResist,ChaosResistTotal=stats.ChaosResistTotal}
     local resolveGroups,primary
-    if (request.tradeFinal or full) and changes and (#changes>0 or changes.add or changes.refund) then
+    -- A normal replay can also move an item-granted group. Pin the original
+    -- selection for gear changes, while still allowing deliberate main-skill edits.
+    local bundled=request.analysis and request.analysis.modeName=="bundles"
+    local withGear=false
+    if bundled and changes then
+        for _,change in ipairs(changes) do
+            if change.op=="equip" then withGear=true end
+        end
+    end
+    if (request.tradeFinal or full or withGear) and changes and (#changes>0 or changes.add or changes.refund) then
         primary=baselineGroup or request.analysis.group
-        if full and not request.tradeFinal and not request.analysis.group and not request.analysis.skill then
+        if (full or withGear) and not request.tradeFinal and not request.analysis.group and not request.analysis.skill then
             for _,change in ipairs(changes) do
                 if change.op=="skill" and change.main then primary=change.group end
             end
@@ -269,7 +339,8 @@ local function evaluate(changes)
         if request.jewels and not result.error then result=evaluateJewels(b,request.jewels,result,changes) end
         if anchors then result.anchors=anchors end
         if request.tradeFinal and not result.error then result.grantedSkills=tradeGrants(b) end
-        if (request.tradeFinal or full) and request.bundles and not result.error and not resolveGroups then
+        if (request.tradeFinal or full or bundled) and request.bundles and not result.error
+                and not resolveGroups and (not changes or #changes==0) then
             baselineGroup=result.selection.group
         end
         if resolveGroups and not result.error then
@@ -283,11 +354,25 @@ local function evaluate(changes)
         end
         if request.tradeFinal and not result.error and changes and #changes>0 then
             verifyTradeItems(b,changes,result.issues)
+        elseif bundled and withGear and not result.error then
+            -- A normal replay should expose the same parsing gaps as the strict
+            -- equipment pass, but keep the useful partial stats for diagnosis.
+            local gear,issues,unknown,augments={},{},{},{}
+            for _,change in ipairs(changes) do
+                if change.op=="equip" and change.id~=0 then gear[#gear+1]=change end
+            end
+            if #gear>0 then verifyTradeItems(b,gear,issues,unknown,augments) end
+            if #issues>0 then result.issues=issues end
+            if #unknown>0 then result.unparsed=unknown end
+            if #augments>0 then result.unresolvedAugments=augments end
         end
         return result
     end
     if request.query then return offlineNodes(b, request) end
     local result = heroSnapshot(b)
+    for i, row in ipairs(result.skills or {}) do
+        row.activeGrant=activeSkillGrant(b.skillsTab.socketGroupList[i])
+    end
     if request.questVariants then
         result.questRewards = treeRewards(b.spec, request.questVariants)
         if not result.questRewards then return {error="quest_variant_changed_on_reload"} end

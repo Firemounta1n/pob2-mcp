@@ -276,6 +276,11 @@ local function evaluateComparison(b, q)
         return (a.nodeId or a.key or a.index or "") < (z.nodeId or z.key or z.index or "")
     end)
     result.total = #rows
+    -- Count the full native result before paging. A missing impact is not a zero.
+    result.unscored = 0
+    for _, row in ipairs(rows) do
+        if row.delta == nil then result.unscored = result.unscored + 1 end
+    end
     for i=q.offset+1,math.min(#rows,q.offset+q.limit) do table.insert(result.rows,rows[i]) end
     return result
 end

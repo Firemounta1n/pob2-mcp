@@ -94,7 +94,7 @@ def review(progress, tools):
             alerts.append(f"Unresolved {step}. Give conditional findings only for affected options.")
     missing = [k for k in STEPS if k not in steps]
     return {
-        "basis": "Caller-reported checklist only. No calculation, price verification or permission.",
+        "basis": "Caller-reported checklist only. No calculation, price verification or permission. Use pob_audit for actual evidence.",
         "missing": missing,
         "next": {k: STEPS[k] for k in missing},
         "limited": [k for k, v in steps.items() if v == "limited"],

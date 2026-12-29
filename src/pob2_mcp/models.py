@@ -15,6 +15,18 @@ class Operation(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
+class Step(Operation):
+    id: Index
+    set: Literal[0, 1, 2, 3]
+
+
+class Plan(Operation):
+    """Detached only. List dependents too. Add each connector before its children."""
+
+    refund: Annotated[list[Index], Field(max_length=12)]
+    add: Annotated[list[Step], Field(max_length=12)]
+
+
 class Tree(Operation):
     op: Literal["tree"]
     action: Literal["allocate", "remove", "attribute"]

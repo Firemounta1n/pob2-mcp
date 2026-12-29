@@ -48,6 +48,12 @@ def read_cache(runtime, expected=None):
     return ch, digest, path.stat().st_mtime
 
 
+def _import_title(text):
+    # Mirror the explicit UTF-8 replacements in PoB Modules/Common.lua sanitiseText.
+    # Do not accept fuzzy matches or fold arbitrary characters to question marks.
+    return text.translate(str.maketrans("äöíó‐‑‒–—―−", "aoio-------"))
+
+
 def check_equipment(character, equipment):
     for item in character["equipment"]:
         slot = SLOTS.get(item.get("inventoryId"))
@@ -55,8 +61,61 @@ def check_equipment(character, equipment):
             base = item.get("baseType") or item.get("typeLine")
             title = item.get("name")
             names = {v for v in (title, base, f"{title}, {base}") if v}
+            names.update({_import_title(v) for v in names if isinstance(v, str)})
             if equipment.get(slot, {}).get("name") not in names:
                 raise ValueError(f"Missing or mismatched {slot} after import.")
+
+
+def passive_coverage(character, xml, loaded=None):
+    """Report imported set omissions without granting points or editing the tree."""
+    root = verify(xml.encode())
+    tree = root.find("Tree")
+    data = character["passives"]
+    assigned = data.get("specialisations") or {}
+    if tree is None or not data.get("hashes") or not isinstance(assigned, dict):
+        return {"status": "unavailable"}
+    try:
+        pos = int(tree.get("activeSpec", "1"))
+        if pos < 1:
+            return {"status": "unavailable"}
+        active = tree.findall("Spec")[pos - 1]
+
+        def ids(node):
+            return (
+                {int(n) for n in node.get("nodes", "").split(",") if n} if node is not None else set()
+            )
+
+        def expected(nodes):
+            if not isinstance(nodes, list) or any(type(n) is not int or n < 1 for n in nodes):
+                raise ValueError
+            return set(nodes)
+
+        actual = ids(active)
+        specialised = {f"set{i}": ids(active.find(f"WeaponSet{i}")) for i in (1, 2, 3)}
+        common = actual.difference(*specialised.values())
+        if loaded is not None:
+            if not isinstance(loaded, list) or not loaded:
+                return {"status": "unavailable"}
+            native = {(p["id"], p.get("set", 0)) for p in loaded}
+            common = {n for n in common if (n, 0) in native}
+            for i in (1, 2, 3):
+                specialised[f"set{i}"] &= {n for n, pool in native if pool == i}
+        missing = {"common": sorted(expected(data["hashes"]) - common)}
+        for key, values in assigned.items():
+            if key not in specialised:
+                return {"status": "unavailable"}
+            missing[key] = sorted(expected(values) - (specialised[key] & actual))
+    except (ValueError, TypeError, IndexError, KeyError, AttributeError):
+        return {"status": "unavailable"}
+    gaps = {k: v[:256] for k, v in missing.items() if v}
+    return {
+        "status": "limited" if gaps else "checked",
+        "missing": gaps,
+        "missingCount": sum(len(v) for v in missing.values()),
+        "nativeChecked": loaded is not None,
+        "scope": "Cache allocations absent from their imported pools. Check grants and variants. "
+        "Do not spend apparent free points until reconciled.",
+    }
 
 
 def inspect_character(runtime, expected=None, *, skill=None, group=None, changes=None, export=False):
@@ -91,6 +150,7 @@ def inspect_character(runtime, expected=None, *, skill=None, group=None, changes
     check_equipment(ch, data["equipment"])
     xml = data.pop("xml")
     verify(xml.encode())
+    coverage = passive_coverage(ch, xml, data.get("passives"))
     if changes:
         data = runtime.worker({"name": "Character", "xml": xml, "changes": changes})
         if "error" in data:
@@ -104,6 +164,7 @@ def inspect_character(runtime, expected=None, *, skill=None, group=None, changes
         sha256=digest,
         modified=modified,
         simulated=bool(changes),
+        importCoverage=coverage,
         questRewards=rewards,
     )
 

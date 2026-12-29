@@ -12,6 +12,7 @@ local function tradeSetup(b, entries)
                 or not tab:IsItemValidForSlot(item,entry.slot) then return {error="bad_item"} end
         item:BuildModList()
         local original=selectors(item,entry.raw)
+        if #uncertainAugments(tab,item)>0 then return {error="unverified_limited_augment"} end
         local choices=tab:GetValidRunesForItem(item)
         local valid, expected, changed={},{},{}
         for _,rune in ipairs(choices) do valid[rune.name]=true end
@@ -72,7 +73,7 @@ local function tradeGrants(b)
     return names
 end
 
-local function verifyTradeItems(b,changes,issues)
+local function verifyTradeItems(b,changes,issues,details,augments)
     local warnings=b.calcsTab.mainEnv.itemWarnings or {}
     for _,key in ipairs({"jewelLimitWarning","augmentLimitWarning","socketLimitWarning"}) do
         if warnings[key] and next(warnings[key]) then table.insert(issues,key) end
@@ -83,15 +84,27 @@ local function verifyTradeItems(b,changes,issues)
         if not item or (slot.nodeId and not b.spec.allocNodes[slot.nodeId]) then
             table.insert(issues,"inactive_slot")
         else
+            for _,rune in ipairs(uncertainAugments(b.itemsTab,item)) do
+                if not augments or #augments==0 then
+                    table.insert(issues,"unverified_limited_augment")
+                end
+                if not augments then return end
+                if #augments<12 then
+                    augments[#augments+1]={slot=change.slot,name=rune.name,limit=rune.limit}
+                end
+            end
             local req=item.requirements or {}
             if math.max(req.level or 0,req.runeLevel or 0)>b.characterLevel then
                 table.insert(issues,"item_level_requirement")
             end
-            for _,lines in ipairs({item.implicitModLines,item.explicitModLines,item.enchantModLines,item.runeModLines}) do
-                for _,line in ipairs(lines) do
+            for _,kind in ipairs({"implicitModLines","explicitModLines","enchantModLines","runeModLines"}) do
+                for index,line in ipairs(item[kind] or {}) do
                     if not line.modList or line.extra or line.disabled then
-                        table.insert(issues,"unparsed_mods")
-                        return
+                        if not details or #details==0 then table.insert(issues,"unparsed_mods") end
+                        if not details then return end
+                        -- Keep the affected slot and PoB line position, never arbitrary pasted text.
+                        table.insert(details,{slot=change.slot,kind=kind,index=index})
+                        if #details>=12 then return end
                     end
                 end
             end

@@ -9,6 +9,7 @@ from decimal import Decimal
 from itertools import combinations
 from typing import Annotated, Any, Literal
 
+from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import Field, model_validator
 
 from .budget_picks import Pick, compatible, target
@@ -22,6 +23,7 @@ from .market import Market
 from .models import Equip, Index, Name, Operation, Skill, Tree
 from .optimization import SOURCE_FIELDS, is_number, pin_snapshot, preserve_caps
 from .purchases import CONTEXT, Price, Scenario, compare, update_frontier
+from .reoptimize import SecondPass
 from .trade_cache import load_runs
 from .trade_links import TradeLocale
 from .trade_optimizer import (
@@ -889,6 +891,7 @@ def register_budget(server, runtime, read, *, character, live_export):
         allow_stale: bool = False,
         after_equipping: AfterEquipping | None = None,
         auto_positions: bool = True,
+        second_pass: SecondPass | None = None,
     ) -> dict[str, Any]:
         """Compare free changes, gear, jewels, tree paths, active gems and supports at several budgets.
         For equipment the default explores owned placements including both ring positions.
@@ -901,9 +904,12 @@ def register_budget(server, runtime, read, *, character, live_export):
         score points). Use current.replay.changes on the original. For a gear finalist pass
         nonempty current.replay.after_equipping to links, tree, jewel and rotation reports.
         Only full native package replays count. Check coverage, manualReview and recheck before buying.
+        Set second_pass={} to automatically repeat the searches on an actionable equipment finalist.
         This report makes no external request. Stale runs are only available for historical replay.
         """
-        return await asyncio.to_thread(
+        if second_pass and after_equipping:
+            raise ValueError("For an already staged loadout use pob_reoptimize directly.")
+        result = await asyncio.to_thread(
             optimize_budget,
             runtime,
             goals,
@@ -932,3 +938,22 @@ def register_budget(server, runtime, read, *, character, live_export):
             character=character,
             live_export=live_export,
         )
+        if second_pass is not None:
+            replay = (result.get("current") or {}).get("replay") or {}
+            gear = replay.get("after_equipping")
+            if result.get("decision") not in {"free", "review_upgrade"} or not gear:
+                result["secondPass"] = {"status": "not_applicable", "reason": "no_actionable_gear"}
+            else:
+                try:
+                    _, result["secondPass"] = await server.call_tool(
+                        "pob_reoptimize",
+                        {
+                            "goals": [g.model_dump(exclude_none=True) for g in goals],
+                            "after_equipping": gear,
+                            "rules": (rules or Rules()).model_dump(),
+                            "options": second_pass.model_dump(exclude_none=True),
+                        },
+                    )
+                except ToolError:
+                    result["secondPass"] = {"status": "failed", "reason": "rerun_pob_reoptimize"}
+        return result

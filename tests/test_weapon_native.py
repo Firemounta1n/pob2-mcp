@@ -19,6 +19,39 @@ Implicits: 0
 
 @unittest.skipUnless(os.environ.get("POB2_TEST_HOME"), "Set POB2_TEST_HOME to test the native engine")
 class WeaponNativeTests(unittest.TestCase):
+    def test_detached_ring_permutation_preserves_copies(self):
+        rt = Runtime(os.environ["POB2_TEST_HOME"])
+        xml = XML.replace(
+            '<ItemSet id="1"',
+            '''<Item id="2">Rarity: RARE
+Second Band
+Iron Ring
+Item Level: 35
+Implicits: 0
++55 to maximum Life</Item>
+<ItemSet id="1"''',
+        ).replace("</ItemSet>", '<Slot name="Ring 2" itemId="2"/></ItemSet>')
+        actions = [
+            {"op": "equip", "slot": "Ring 1", "id": 2},
+            {"op": "equip", "slot": "Ring 2", "id": 1},
+        ]
+        request = {
+            "name": "Test",
+            "xml": xml,
+            "analysis": {
+                "modeName": "weapon_scan",
+                "weapon_set": 1,
+                "metrics": ["Life"],
+                "distance": 1,
+                "refunds": 0,
+            },
+        }
+        data = rt.worker(dict(request, afterEquipment=actions))
+        self.assertEqual(data["gear"], {"Ring 1": 2, "Ring 2": 1})
+        for bad in (actions[:1], [actions[0], dict(actions[1], id=2)]):
+            self.assertEqual(rt.worker(dict(request, afterEquipment=bad))["error"], "duplicate_item")
+        self.assertEqual(rt.worker(request)["gear"], {"Ring 1": 1, "Ring 2": 2})
+
     def test_isolated_weapon_paths_and_costs(self):
         rt = Runtime(os.environ["POB2_TEST_HOME"])
         if rt.version in ("0.26.0", "0.27.0"):
@@ -90,3 +123,19 @@ class WeaponNativeTests(unittest.TestCase):
         self.assertEqual(after["anchors"][str(child)]["set"], 2)
         self.assertEqual(after["points"]["used"], before["points"]["used"])
         self.assertEqual(after["stats"]["Evasion"], before["stats"]["Evasion"])
+        # Combined detached trials can use an equal-cost plan and unrelated equipment.
+        original, changed, illegal = rt.worker(
+            {
+                "name": "Trial",
+                "xml": populated,
+                "analysis": {"modeName": "bundles", "metrics": ["Evasion"]},
+                "bundles": [
+                    [{"op": "weapon_plan", "refund": [child], "add": [{"id": other["id"], "set": 0}]}],
+                    [dict(move, op="weapon_plan")],
+                ],
+            }
+        )["rows"]
+        self.assertEqual(illegal["error"], "weapon_pool_mismatch")
+        self.assertIn(str(child), original["nodes"])
+        self.assertNotIn(str(child), changed["nodes"])
+        self.assertIn(str(other["id"]), changed["nodes"])

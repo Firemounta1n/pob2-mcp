@@ -7,6 +7,28 @@ See [Upgrading](docs/upgrading.md) for client and bridge changes.
 
 ## Unreleased
 
+## [0.18.0](https://github.com/Firemounta1n/pob2-mcp/releases/tag/v0.18.0) - 2026-12-29
+
+### Added
+
+- `pob_audit` checks observed results by revision, goal, constraints and staged equipment. The bounded in-memory log is local to one stdio process. A checklist submitted to `pob_guide` is never evidence.
+- `pob_compare_builds` accepts `section="all"` for all seven native categories. It counts unscored differences before paging. A comparison audit runs these checks automatically.
+- `pob_reoptimize` runs detached follow-up checks with one equipment fingerprint. Supply `second_pass` on a budget search to trigger these checks for a qualifying finalist. See [the review workflow](skills/pob2-gear/references/audit.md).
+- `pob_test_changes` can replay an equal-cost weapon plan with gem and attribute changes in one variant. Automatic level and quality controls measure sensitivity on the original or staged items.
+- Detached combat inputs accept the native `deliriousPercentage` presets from 0 to 100. Unsupported values, including 200, are rejected. Never infer a live map's monster toughness from these presets.
+- Compare a prepared warcry hit with PoB's average using `combat.warcryMode`. This isolates changes to calculated uptime caused by cooldowns or attack speed.
+- Detached skills and support searches report whether a tree node or item granted the skill. Follow-up analysis still tests supports but skips invalid level and quality edits on granted skills.
+
+### Fixed
+
+- The detached PoB worker can exchange worn rings by inventory ID in one variant. An ID still cannot be used twice. The installed bridge is unchanged.
+- Gear trials track the original skill group through changes to item-granted skills. A lost group cannot silently change the objective.
+- Ordinary gear replays retain diagnostics for unparsed modifier positions. Partial stats do not count as a validated replay.
+- The detached market and replay checks flag matching limited augment lines when a flattened export lacks the corresponding socket identity. The native limit checks still apply to actual socketed items.
+- Pinned character reviews flag imported passives missing from their original pools. Equipment checks recognize PoB's explicit title conversions and rune checks follow a weapon copied onto another set.
+
+[Compare with 0.17.2](https://github.com/Firemounta1n/pob2-mcp/compare/v0.17.2...v0.18.0)
+
 ## [0.17.2](https://github.com/Firemounta1n/pob2-mcp/releases/tag/v0.17.2) - 2026-12-29
 
 ### Fixed

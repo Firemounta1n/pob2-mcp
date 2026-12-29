@@ -157,6 +157,29 @@ class NativeReports(unittest.TestCase):
     def report(self, kind, **opts):
         return evaluate_report(self.runtime, self.base, kind, **opts)
 
+    def test_native_warcry_mode_is_a_bounded_selection(self):
+        for invalid in ({"warcryMode": False}, {"warcryMode": "auto"}, {"conditionEmpowered": "MAX"}):
+            with self.assertRaises(ValueError):
+                ReportBuild(name="Base", source="saved", combat=invalid)
+        for mode in ("AVERAGE", "MAX"):
+            inputs = {"warcryMode": mode, "deliriousPercentage": 20}
+            selection = ReportBuild(name="Base", source="saved", combat=inputs)
+            z = evaluate_report(self.runtime, selection, "context", metrics=["Life"])
+            self.assertEqual(z["selection"]["combat"], inputs)
+            self.assertIn("warcryModel", z["assumptions"])
+
+    def test_native_delirium_presets_never_guess_200(self):
+        for invalid in (False, 50, 200, "100Percent"):
+            with self.assertRaises(ValueError):
+                ReportBuild(name="Base", source="saved", combat={"deliriousPercentage": invalid})
+        if self.runtime.version != "0.28.1":
+            self.skipTest("Verifying the 0.28.1 native preset, not a game constant")
+        for level in (0, 100):
+            selection = ReportBuild(name="Base", source="saved", combat={"deliriousPercentage": level})
+            z = evaluate_report(self.runtime, selection, "context", metrics=["Life"])
+            self.assertEqual(z["selection"]["combat"]["deliriousPercentage"], level)
+            self.assertIn("deliriumModel", z["assumptions"])
+
     def test_compare_overview_and_selection(self):
         target = Target(code=encode(XML.replace(b'level="40"', b'level="41"')))
         result = self.report(

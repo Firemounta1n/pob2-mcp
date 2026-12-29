@@ -239,14 +239,18 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_capabilities(self):
         for writable, live, count in [
-            (False, False, 27),
-            (False, True, 27),
-            (True, False, 28),
-            (True, True, 34),
+            (False, False, 29),
+            (False, True, 29),
+            (True, False, 30),
+            (True, True, 36),
         ]:
             tools = await create(self.runtime, writable=writable, live=live).list_tools()
             self.assertEqual(len([t for t in tools if t.name not in DISCOVERY]), count)
             self.assertTrue(DISCOVERY <= {t.name for t in tools})
+            for name in ("pob_audit", "pob_reoptimize"):
+                tool = next(t for t in tools if t.name == name)
+                self.assertTrue(tool.annotations.readOnlyHint)
+                self.assertFalse(tool.annotations.openWorldHint)
             self.assertEqual(all(t.annotations.readOnlyHint for t in tools), not writable)
             self.assertEqual("pob_save" in {t.name for t in tools}, writable and live)
             self.assertEqual(
@@ -255,11 +259,11 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_trade_requires_live_and_opt_in(self):
         offline = await create(self.runtime, trade=True).list_tools()
-        self.assertEqual(len(offline), 27 + len(DISCOVERY))
+        self.assertEqual(len(offline), 29 + len(DISCOVERY))
         self.assertIn("pob_analyze_gear", {t.name for t in offline})
         tools = await create(self.runtime, live=True, trade=True).list_tools()
         names = {t.name: t.annotations for t in tools}
-        self.assertEqual(len(names), 36 + len(DISCOVERY))
+        self.assertEqual(len(names), 38 + len(DISCOVERY))
         self.assertTrue(names["pob_trade_items"].readOnlyHint)
         self.assertTrue(names["pob_trade_items_review"].readOnlyHint)
         self.assertTrue(names["pob_trade_items_search"].openWorldHint)

@@ -6,13 +6,13 @@ import binascii
 import zlib
 from typing import Annotated, Any, Literal
 
-from pydantic import Field, StrictBool, StrictInt, model_validator
+from pydantic import AfterValidator, Field, StrictBool, StrictInt, model_validator
 
 from .character import inspect_character
 from .checks import Rules, violations
 from .equipment import AfterEquipping, stage_equipment
 from .files import build_path, sha, verify
-from .models import Change, Digest, Index, Name, Operation
+from .models import Config, Digest, Equip, Index, Name, Operation, Plan, Skill, Tree
 from .profiles import Overrides, Profile, ProfileSource
 from .rewards import legacy_quest_config, native_quests
 
@@ -24,11 +24,48 @@ Order = Literal["gain", "loss", "absolute"]
 GemNames = Annotated[list[Name], Field(min_length=1, max_length=32)]
 SupportIndex = Annotated[int, Field(ge=2, le=12)]
 Bounds = Annotated[dict[Metric, Annotated[float, Field(allow_inf_nan=False)]], Field(max_length=8)]
+
+
+def _combat_options(values):
+    if "deliriousPercentage" in values:
+        percent = values["deliriousPercentage"]
+        if type(percent) is not int or percent not in (0, 20, 40, 60, 80, 100):
+            raise ValueError(
+                "PoB supports Delirious Effect at 0, 20, 40, 60, 80 and 100 only. Do not extrapolate to 200."
+            )
+    for key, value in values.items():
+        if (key == "warcryMode") != isinstance(value, str):
+            raise ValueError("Only warcryMode accepts a string. Use MAX or AVERAGE.")
+    return values
+
+
 Combat = Annotated[
-    dict[Metric, StrictBool | Annotated[StrictInt, Field(ge=0, le=10000)]],
+    dict[Metric, StrictBool | Annotated[StrictInt, Field(ge=0, le=10000)] | Literal["AVERAGE", "MAX"]],
     Field(min_length=1, max_length=24),
+    AfterValidator(_combat_options),
 ]
-Bundle = Annotated[list[Change], Field(min_length=1, max_length=32)]
+
+
+class WeaponReplay(Plan):
+    """Reuse a zero-net plan in a detached trial. The live editor never accepts this op."""
+
+    op: Literal["weapon_plan"]
+
+
+def _validate_replay(changes):
+    for i, change in enumerate(changes):
+        if isinstance(change, WeaponReplay):
+            if i or not change.refund or len(change.refund) != len(change.add):
+                raise ValueError("Put one equal-cost weapon_plan first. Include every connector.")
+            if any(isinstance(c, Tree) and c.action != "attribute" for c in changes):
+                raise ValueError("Include all additions and refunds in weapon_plan.")
+    return changes
+
+
+TrialChange = Annotated[Tree | Equip | Skill | Config | WeaponReplay, Field(discriminator="op")]
+Bundle = Annotated[
+    list[TrialChange], Field(min_length=1, max_length=32), AfterValidator(_validate_replay)
+]
 FullDPSGroups = Annotated[list[Index], Field(min_length=1, max_length=32)]
 MAX_XML = 16 * 1024 * 1024
 
@@ -53,7 +90,9 @@ class ReportBuild(ProfileSource):
         default=None,
         description=(
             "Explicit PoB combat inputs after config and skill selection. Use boolean combat "
-            "checks, bounded counters or enemyDistance in PoB units (10 per metre). "
+            "checks, bounded counters, enemyDistance in PoB units (10 per metre), "
+            "warcryMode (AVERAGE or MAX for a prepared hit), "
+            "or deliriousPercentage from the native list (0, 20, 40, 60, 80, 100). "
             "Applied equally to baseline and alternatives. No custom modifiers or quest changes."
         ),
     )
@@ -152,6 +191,15 @@ def evaluate_report(
     if mode_name == "full_dps" and options.get("groups") is not None and build.full_dps_groups:
         raise ValueError("Use either groups or build.full_dps_groups.")
     params.update({k: v for k, v in options.items() if v is not None})
+    # Keep the caller's slot in the receipt. The calculator equips a copy
+    # in the active set and needs to test the copy rather than its inactive source.
+    original_slot = None
+    if mode_name == "runes" and build.assume_weapons_from:
+        suffix = {1: "", 2: " Swap", 3: " Set 3"}
+        for hand in ("Weapon 1", "Weapon 2"):
+            if params.get("slot") == hand + suffix[build.assume_weapons_from]:
+                original_slot = params["slot"]
+                params["slot"] = hand + suffix[build.weapon_set]
     params["modeName"] = mode_name
     if target:
         params["xml"], target_info = target_build(runtime, target)
@@ -183,6 +231,8 @@ def evaluate_report(
         if build.sha256:
             result["sha256"] = build.sha256
     result.update(staging)
+    if original_slot:
+        result.update(evaluatedSlot=params["slot"], slot=original_slot)
     if mode_name == "links":
         if not result.get("checked"):
             result["searchStatus"] = "no_comparison"
@@ -206,6 +256,14 @@ def evaluate_report(
         }
     if build.combat:
         result.setdefault("assumptions", {})["combat"] = build.combat
+        if "warcryMode" in build.combat:
+            result["assumptions"]["warcryModel"] = (
+                "MAX models a prepared hit. AVERAGE uses native uptime, which can change with cooldown or attack speed. Neither proves in-game uptime."
+            )
+        if "deliriousPercentage" in build.combat:
+            result["assumptions"]["deliriumModel"] = (
+                "Native PoB preset only. Not a calibrated conversion from map Deliriousness or monster Toughness."
+            )
     if build.full_dps_groups:
         result.setdefault("assumptions", {})["fullDpsGroups"] = build.full_dps_groups
     if bundles:
@@ -457,7 +515,7 @@ def register_analysis(server, runtime, read, *, character, live_export, planner=
         build: ReportBuild,
         target: Target,
         section: Literal[
-            "overview", "items", "jewels", "nodes", "skills", "supports", "config"
+            "overview", "items", "jewels", "nodes", "skills", "supports", "config", "all"
         ] = "overview",
         metric: Metric = "TotalDPS",
         sort: Order = "absolute",
@@ -465,9 +523,17 @@ def register_analysis(server, runtime, read, *, character, live_export, planner=
         offset: Offset = 0,
     ) -> dict[str, Any]:
         """Compare two builds using PoB Compare. Inspect overview and selections before drill-down.
+        Set section=all for every section, with full counts and a bounded preview per section.
         Individual impacts on the base are independent. Never sum them or treat a raw gap as an upgrade.
         Supply a local saved target name or a PoB2 clipboard code, not a game planner file or URL.
         """
+        if section == "all":
+            from .audit_reference import compare_all
+
+            if offset:
+                raise ValueError("Page a single Compare section by offset.")
+            _, identity = await asyncio.to_thread(target_build, runtime, target)
+            return await compare_all(server, identity, build, target, metric, sort, min(limit, 5))
         return await report(
             build,
             "compare",
@@ -531,8 +597,21 @@ def register_analysis(server, runtime, read, *, character, live_export, planner=
         metrics: Metrics,
         variants: Annotated[list[Bundle], Field(min_length=1, max_length=16)],
         rules: Rules | None = None,
+        after_equipping: AfterEquipping | None = None,
     ) -> dict[str, Any]:
         """Test independent bundles of changes on the same base. Row 0 is unchanged.
+        For a verified equal-cost weapon plan, prepend {op: weapon_plan, refund, add}.
+        Staged controls are relative to after_equipping. Replay final changes on the original.
+        A row with issues or unparsed modifier positions is diagnostic only.
         Read metric deltas, warnings and actual tree additions/refunds. No live edits or saves.
         """
-        return await report(build, "bundles", metrics=metrics, bundles=variants, rules=rules)
+        if after_equipping and any(isinstance(c, Equip) for row in variants for c in row):
+            raise ValueError("Use a single loadout. Replay equipment changes on the original.")
+        return await report(
+            build,
+            "bundles",
+            metrics=metrics,
+            bundles=variants,
+            rules=rules,
+            after_equipping=after_equipping,
+        )

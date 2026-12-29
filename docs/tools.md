@@ -8,10 +8,14 @@ Use `tools/list` for the connected client's schemas and `pob_status` for `onboar
 
 ## Read saved builds and compare changes
 
+For a prepared attack use `build.combat.warcryMode="MAX"`. Use `"AVERAGE"` to check the native average calculation, which can change with cooldowns. Test `build.combat.deliriousPercentage` on 0, 20, 40, 60, 80 or 100 as a separate stress test. See the [mapping checks](../skills/pob2-gear/references/audit.md#mapping-and-delirium) before interpreting either setting.
+
 | Tool | Server command | Purpose |
 | --- | --- | --- |
 | `pob_status` | `serve` | Check PoB and server versions, the bridge, permissions and [onboarding](setup.md#check-the-connection). |
 | `pob_guide` | `serve` | Read a chapter, request one schema-tested example or check progress on a budget question. |
+| `pob_audit` | `serve` | Verify [observed evidence](../skills/pob2-gear/references/audit.md) for a pinned review. A supplied reference runs all native Compare sections. |
+| `pob_reoptimize` | `serve` | Automatically check the current or staged loadout with the same revision, equipment and goals. Use bounded batches for slow builds. |
 | `pob_builds` | `serve` | List local builds and their SHA-256 digests. |
 | `pob_snapshot` | `serve` | Read `hero`, `equipment`, `inventory`, `skills`, `passives`, `sets`, `configs` or `stats` from an explicit source. |
 | `pob_nodes` | `serve` | Search the passive tree by name or ID. Inspect paths and jewel slots. |

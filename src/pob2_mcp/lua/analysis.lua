@@ -17,6 +17,27 @@ local function hasMomentum(b)
 end
 
 local function applyCombat(b,q)
+    -- Public input uses whole percentages. Map only to an option actually
+    -- exposed by this installation. Never clamp or extrapolate a fog tier.
+    local settings=q.combat
+    if q.combat.deliriousPercentage~=nil then
+        local value=q.combat.deliriousPercentage
+        if type(value)~="number" or value<0 or value>100 or value%20~=0 then
+            return "unsupported_delirious_percentage"
+        end
+        local native=value==0 and 0 or tostring(value).."Percent"
+        local found=false
+        for _,option in ipairs(require("Modules.ConfigOptions")) do
+            if option.var=="deliriousPercentage" and option.type=="list" then
+                for _,v in ipairs(option.list or {}) do
+                    if v.val==native then found=true end
+                end
+            end
+        end
+        if not found then return "unsupported_delirious_percentage" end
+        settings=copyTable(q.combat,true)
+        settings.deliriousPercentage=native
+    end
     -- Bundles load the unmodified build first. A swap can legitimately hide
     -- a checkbox by removing its support. Keep the same conditions throughout
     -- the batch and let PoB decide which modifiers remain applicable.
@@ -26,7 +47,17 @@ local function applyCombat(b,q)
             local row=index[key]
             local allowed=false
             local resource=key:match("^override(%u%a+Charges)$")
-            if type(value)=="boolean" then
+            if key=="warcryMode" then
+                if row and row.type=="list" and (value=="AVERAGE" or value=="MAX") then
+                    for _,option in ipairs(require("Modules.ConfigOptions")) do
+                        if option.var==key and option.type=="list" then
+                            for _,entry in ipairs(option.list or {}) do
+                                if entry.val==value then allowed=true end
+                            end
+                        end
+                    end
+                end
+            elseif type(value)=="boolean" then
                 allowed=row and row.type=="check" and row.adjustable
                 if key=="momentumDamage" then
                     -- Rotation alternatives are only returned alongside an
@@ -42,7 +73,9 @@ local function applyCombat(b,q)
                     and value%1==0 and value>=1 and value<=(stats[resource.."Max"] or 0)
                     and value>=(stats[resource.."Min"] or 0)
             elseif type(value)=="number" and value%1==0 and value>=0 and row then
-                if key=="enemyDistance" then
+                if key=="deliriousPercentage" then
+                    allowed=row.type=="list"
+                elseif key=="enemyDistance" then
                     -- Native count uses the placeholder (usually 20) for zero.
                     allowed=row.type=="count" and value>=1 and value<=1000
                 elseif row.adjustable and row.maximum then
@@ -54,8 +87,8 @@ local function applyCombat(b,q)
         end
         q.combatChecked=true
     end
-    configure(b,q.combat)
-    for key,value in pairs(q.combat) do
+    configure(b,settings)
+    for key,value in pairs(settings) do
         if b.configTab.input[key]~=value then return "combat_input_changed_"..key end
         local resource=key:match("^override(%u%a+Charges)$")
         if q.modeName=="rotation" and resource and b.calcsTab.mainOutput[resource]~=value then
@@ -69,7 +102,7 @@ local function prepareAnalysis(b, q, full)
     local count = items.GetWeaponSetCount and items:GetWeaponSetCount() or 2
     local copied, assigned = {}, {}
     local pinned={}
-    if q.modeName=="trade_screen" or request.tradeFinal or full then
+    if q.modeName=="trade_screen" or q.modeName=="bundles" or request.tradeFinal or full then
         -- Gear-induced changes were resolved before this function. Applying
         -- the weapon set can itself reconcile grants. Never silently select
         -- another group in place of one of the scenario's original groups.

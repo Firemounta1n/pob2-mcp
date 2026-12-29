@@ -35,6 +35,25 @@ _MARKET = {
 # Topic, sample arguments and what to do with the result. The public purpose and
 # effects come from the actual registered tool, so disabled tools cannot be invoked here.
 _TEMPLATES = {
+    "audit": (
+        "audit",
+        {"goals": _GOALS, "scope": "free", "rules": {}, "include_log": True},
+        (
+            "Pass the starting audit cursor as since. Inspect gaps and alerts. "
+            "Supply the target build as reference for comparisons. "
+            "A guide request or a manually filled checklist never counts as a calculation."
+        ),
+    ),
+    "reoptimize": (
+        "second-pass",
+        {
+            "goals": _GOALS,
+            "after_equipping": [_ITEM],
+            "rules": {},
+            "options": {"max_steps": 4, "areas": ["sets", "gems", "tree"]},
+        },
+        "Continue with nextOffset as options.offset and planId as options.expected_plan_id. Replay on the original.",
+    ),
     "analyze_gear": (
         "equipment",
         {"goals": _GOALS, "budget": 25, "rules": {}, "currency": "div", "summary_only": True},
@@ -95,7 +114,7 @@ _TEMPLATES = {
     ),
     "compare_builds": (
         "build-analysis",
-        {"build": _BOSS, "target": {"name": "Target"}, "section": "overview"},
+        {"build": _BOSS, "target": {"name": "Target"}, "section": "all"},
         "Match both selections, then inspect items, nodes and skills. Test transfers together on the player.",
     ),
     "planners": (

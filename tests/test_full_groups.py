@@ -165,6 +165,59 @@ class NativeFullGroups(unittest.TestCase):
                 self.assertNotIn("resolvedFullDpsGroups", ring)
                 self.assertEqual(base["selection"], ring["selection"])
 
+    def test_normal_gear_bundle_rebinds_original_skill_and_rejects_lost_grant(self):
+        opts = {"modeName": "bundles", "group": 2, "metrics": ["TotalDPS"]}
+        base, shifted, unchanged = self.run_report(analysis=opts, bundles=[equip(WAND), equip(RING)])
+        self.assertEqual(shifted["resolvedGroup"], 1)
+        self.assertEqual(base["selection"], shifted["selection"])
+        self.assertEqual(unchanged["selection"], shifted["selection"])
+        self.assertEqual(shifted["selection"]["skill"], "Spark")
+        base, missing = self.run_report(analysis=dict(opts, group=1), bundles=[equip(WAND)])
+        self.assertEqual(base["selection"]["skill"], "Chaos Bolt")
+        self.assertEqual(missing["error"], "lost_trade_group")
+        self.assertNotIn("stats", missing)
+
+    def test_ordinary_replay_flags_unparsed_gear_and_keeps_partial_stats(self):
+        opts = {"modeName": "bundles", "group": 2, "metrics": ["TotalDPS"]}
+        bad = dict(RING, raw=RING["raw"] + "\nBonded: unknown modifier for audit")
+        base, incomplete, valid = self.run_report(analysis=opts, bundles=[equip(bad), equip(RING)])
+        self.assertNotIn("issues", base)
+        self.assertNotIn("issues", valid)
+        self.assertIn("stats", incomplete)
+        self.assertIn("unparsed_mods", incomplete["issues"])
+        self.assertEqual(
+            incomplete["unparsed"], [{"kind": "explicitModLines", "index": 2, "slot": "Ring 1"}]
+        )
+        self.assertNotIn("unknown modifier", str(incomplete))
+
+    def test_mixed_gear_and_gem_replay_rebinds_the_same_group_twice(self):
+        opts = {"modeName": "bundles", "group": 2, "metrics": ["TotalDPS"]}
+        gem = [{"op": "skill", "group": 2, "gem": 1, "level": 11}]
+        _, plain, first, last = self.run_report(
+            analysis=opts, bundles=[equip(WAND), equip(WAND) + gem, gem + equip(WAND)]
+        )
+        self.assertEqual(first["resolvedGroup"], 1)
+        self.assertEqual(first["selection"]["group"], 2)
+        self.assertEqual(first["selection"]["skill"], "Spark")
+        self.assertGreater(first["stats"]["TotalDPS"], plain["stats"]["TotalDPS"])
+        self.assertAlmostEqual(first["stats"]["TotalDPS"], last["stats"]["TotalDPS"])
+
+    def test_flattened_sword_requires_an_augment_identity(self):
+        opts = {"modeName": "bundles", "group": 2, "metrics": ["TotalDPS"]}
+        prefix = "Rarity: RARE\nTest Blade\nGreatsword\nItem Level: 82\n"
+        line = "+1 to Level of all Strike Skill Gems"
+        rune = "Jiquani's Soul Core of Severing"
+        flat = {"slot": "Weapon 1", "raw": prefix + "Two Hand Sword\n" + line}
+        actual = {
+            "slot": "Weapon 1",
+            "raw": prefix + f"Sockets: S\nRune: {rune}\nImplicits: 1\n" + "{enchant}{rune}" + line,
+        }
+        _, incomplete, known = self.run_report(analysis=opts, bundles=[equip(flat), equip(actual)])
+        self.assertIn("unverified_limited_augment", incomplete["issues"])
+        self.assertIn({"name": rune, "limit": 1, "slot": "Weapon 1"}, incomplete["unresolvedAugments"])
+        self.assertIn("stats", known)
+        self.assertNotIn("unresolvedAugments", known)
+
     def test_lost_grant_never_uses_another_copy_or_a_partial_total(self):
         for flags in ({}, {"tradeFinal": True}, {"tradeFinal": True, "budget": True}):
             with self.subTest(flags=flags):

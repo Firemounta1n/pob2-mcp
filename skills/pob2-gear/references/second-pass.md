@@ -1,5 +1,7 @@
 # Re-optimize a proposed purchase without saving it
 
+On MCP 0.18 or later use `pob_reoptimize` or supply `second_pass` on `pob_optimize_budget` to run a [recorded follow-up](audit.md). Use the same goals and rules. Include ordered `weapon_goals` and an explicit `rotation` where applicable. For a long run bound the batch size and continue until `nextOffset` is null. The full pass checks each original gear-only control first. Bound rune sockets, inactive skills and unparsed items need explicit review. Check coverage per goal, then independently verify the combined proposal. For a manual run follow the steps below.
+
 A new weapon, ring or armour piece can change the best support, the value of a passive or where a jewel belongs. Keep the hero, revision, scenario and group fixed. This chapter works with the default saved-only connection.
 
 1. Resolve the original boss and mapping builds via `pob_context`. Read the full `pob_optimize_budget` decision. The best affordable package may still be below threshold. A hypothetical item can also be tested without treating it as available.

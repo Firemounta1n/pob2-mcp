@@ -25,7 +25,11 @@ local function evaluateRunes(b, q)
         if line.disabled then return {error="disabled_rune_modifier"} end
     end
     local current = sockets[q.socket]
-    if tab:IsSocketBoundRune(item, current, choices) then return {error="socket_bound"} end
+    if tab:IsSocketBoundRune(item, current, choices) then
+        return {slot=q.slot, item=item.name, socket=q.socket, current=current, sockets=sockets,
+            blocked="socket_bound", total=0, evaluated=0, rows={},
+            warnings={"PoB marks this augment as bound. No replacement was tested."}}
+    end
     local function finite(v)
         return type(v) == "number" and math.abs(v) < math.huge
     end

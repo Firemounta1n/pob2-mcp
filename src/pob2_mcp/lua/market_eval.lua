@@ -72,6 +72,37 @@ local function fillZeroRequirements(stats, output)
     end
 end
 
+-- Some clipboard exports flatten rune effects into ordinary affix lines.
+-- The native limit check needs the actual socket identity. Never interpret
+-- a text match as an equipped rune or silently price a second copy.
+local function uncertainAugments(tab, item)
+    if not tab.GetValidRunesForItem or not item or not item.base then return {} end
+    local raw=item.raw or ""
+    local flat=not raw:find("Implicits:",1,true) or raw:find("\nBonded: ",1,true)
+    local marked=raw:find("{rune}",1,true)
+    if not flat and not marked then return {} end
+    local identity,lines={},{}
+    for _,name in pairs(item.runes or {}) do identity[name]=true end
+    for line in raw:gmatch("[^\r\n]+") do
+        if flat or line:find("{rune}",1,true) then
+            lines[line:gsub("{[^}]*}","")]=true
+        end
+    end
+    local missing={}
+    for _,rune in ipairs(tab:GetValidRunesForItem(item)) do
+        if rune.limit and rune.limit>0 and not identity[rune.name] and rune.lines[1] then
+            local exact=true
+            for _,line in ipairs(rune.lines) do
+                if not lines[line] then exact=false break end
+            end
+            if exact then
+                missing[#missing+1]={name=rune.name,limit=rune.limit}
+            end
+        end
+    end
+    return missing
+end
+
 local function evaluateMarket(b, opts, prepared, checkGroups)
     local tab=b.itemsTab
     for _,slotName in ipairs(opts.slots or {}) do
@@ -161,6 +192,9 @@ local function evaluateMarket(b, opts, prepared, checkGroups)
     local selectors={}
     local original=copyTable(tab.items,true)
     local function unknownMods(item,unknown)
+        for _,rune in ipairs(uncertainAugments(tab,item)) do
+            table.insert(unknown,"Unverified limited augment: "..rune.name)
+        end
         local lines={item.implicitModLines,item.explicitModLines,item.enchantModLines}
         if prepared then lines[4]=item.runeModLines end
         for _,list in pairs(lines) do

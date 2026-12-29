@@ -5,14 +5,14 @@ import math
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from pydantic import Field
 
 from .analysis import Metrics
 from .checks import Rules, violations
 from .equipment import AfterEquipping, stage_equipment
-from .models import Index, Operation
+from .models import Index, Plan
 from .optimization import SOURCE_FIELDS, Goal, is_number, pin_snapshot, preserve_caps
 from .purchases import GUARDS
 from .tree_search import _POINT_STATS, _SAFETY, Points
@@ -26,18 +26,6 @@ class WeaponGoal(Goal):
 
     max_loss_percent: Loss = 0
     rules: Rules | None = None
-
-
-class Step(Operation):
-    id: Index
-    set: Literal[0, 1, 2, 3]
-
-
-class Plan(Operation):
-    """Detached only. List dependents too. Add each connector before its children."""
-
-    refund: Annotated[list[Index], Field(max_length=12)]
-    add: Annotated[list[Step], Field(max_length=12)]
 
 
 def _check_path(before, after, plan, protected, ceiling, refunds, distance, lock):
